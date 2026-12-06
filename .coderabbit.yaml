@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: zh-CN
+reviews:
+  profile: assertive
+  auto_review:
+    enabled: true
+    drafts: false
+  path_instructions:
+    - path: "t3-cloud-setup.sh"
+      instructions: |
+        这个脚本以 root 身份在陌生服务器上运行，请重点检查：
+        1. root 下执行的命令：参数是否来自用户输入、是否有未加引号的变量、路径拼接是否会被带空格或特殊字符的值破坏。
+        2. 命令注入：--user、--port、--agents、--authorized-keys-from 等选项的值是否经过校验，再进入 as_user、sed、printf 等字符串。
+        3. 幂等：重复运行是否安全（用户已存在、文件已写过、服务已装）。
+        4. 错误处理：set -euo pipefail 下哪些命令失败会让脚本半途停止，哪些该只警告；管道里的失败是否被吞掉。
+        5. AI 用户必须没有 sudo；任何会给它提权或放宽权限的改动都要指出。
+        6. 新增或修改的安装命令是否来自该工具的官方文档，--dry-run 是否同样覆盖新分支。
+    - path: "README.md"
+      instructions: |
+        只检查 README 与 t3-cloud-setup.sh 不一致的地方：选项名和默认值、--agents 的名字、安装命令、登录命令、写入的文件路径。
+        不要评价文风，不要提排版建议。
+    - path: ".github/workflows/**"
+      instructions: |
+        检查：不能使用 pull_request_target；permissions 必须是最小权限；第三方 action 必须钉到完整 commit SHA；不能把 PR 的内容拼进 run 脚本（注入）。

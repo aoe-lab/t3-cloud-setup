@@ -1,0 +1,105 @@
+name: CI
+
+# Safe for pull requests from strangers: `pull_request` (never `pull_request_target`),
+# read-only token, no secrets. Jobs run the PR's own code, so nothing here may use secrets.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Syntax check
+        run: bash -n t3-cloud-setup.sh
+      - name: shellcheck
+        run: shellcheck t3-cloud-setup.sh .github/scripts/*.sh
+      - name: README options match --help
+        run: bash .github/scripts/check-readme-options.sh
+
+  dry-run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Default
+        run: sudo bash t3-cloud-setup.sh --dry-run
+      - name: Two agents
+        run: sudo bash t3-cloud-setup.sh --dry-run --agents claude,codex
+      - name: Every agent (Node.js branch)
+        run: sudo bash t3-cloud-setup.sh --dry-run --agents claude,codex,pi,antigravity,grok,opencode,kiro,muse,fx
+      - name: Port and no protection
+        run: sudo bash t3-cloud-setup.sh --dry-run --port 3774 --no-protect
+      - name: Unknown agent must fail
+        run: |
+          if sudo bash t3-cloud-setup.sh --dry-run --agents bogus; then
+            echo "--agents bogus should have failed" >&2
+            exit 1
+          fi
+
+  dry-run-rocky:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container:
+      image: rockylinux:9
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Dry run on Rocky Linux 9 (no systemd in the container; dry-run only prints)
+        run: bash t3-cloud-setup.sh --dry-run --agents claude,codex
+
+  # Real install on the runner. Needs the runner's systemd to start a user manager for the
+  # new user. Not required for merging (see CONTRIBUTING.md): a failure here can be the
+  # runner or a network issue rather than the PR.
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install
+        run: sudo bash t3-cloud-setup.sh --user aidev --no-copy-keys
+      - name: Assertions
+        run: |
+          uid=$(id -u aidev)
+          as_ai() { sudo -u aidev env "XDG_RUNTIME_DIR=/run/user/$uid" "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus" sh -lc "$1"; }
+          sudo -l -U aidev | tee sudo.txt
+          grep -Eqi 'not allowed|may not run' sudo.txt
+          as_ai 'command -v t3'
+          as_ai 't3 service status' | tee status.txt
+          grep -qi 'memory protection: *on' status.txt
+      - name: Second run (idempotent)
+        run: sudo bash t3-cloud-setup.sh --user aidev --no-copy-keys
+      - name: Assertions after second run
+        run: |
+          uid=$(id -u aidev)
+          sudo -u aidev env "XDG_RUNTIME_DIR=/run/user/$uid" sh -lc 't3 service status' | tee status2.txt
+          grep -qi 'memory protection: *on' status2.txt
+      - name: Uninstall as the AI user (service gone, nothing listening)
+        run: |
+          uid=$(id -u aidev)
+          # aidev cannot read the runner's checkout, so hand it a copy.
+          cp t3-cloud-setup.sh /tmp/t3-cloud-setup.sh && chmod 644 /tmp/t3-cloud-setup.sh
+          sudo -u aidev env "XDG_RUNTIME_DIR=/run/user/$uid" "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus" "HOME=/home/aidev" \
+            bash /tmp/t3-cloud-setup.sh --uninstall
+          state=$(sudo -u aidev env "XDG_RUNTIME_DIR=/run/user/$uid" systemctl --user is-active t3code || true)
+          echo "t3code: $state"
+          if [ "$state" = active ]; then echo "service still active" >&2; exit 1; fi
+          if ss -ltn | grep -E ':(3773|3774)[[:space:]]'; then echo "T3 port still listening" >&2; exit 1; fi
