@@ -78,6 +78,9 @@ jobs:
         run: sudo bash t3-cloud-setup.sh --user aidev --no-copy-keys
       - name: Assertions
         run: |
+          # Commands run as aidev must start in a directory aidev can enter: T3 resolves
+          # its config from the working directory and fails on the runner's checkout.
+          cd /tmp
           uid=$(id -u aidev)
           as_ai() { sudo -u aidev env "XDG_RUNTIME_DIR=/run/user/$uid" "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus" sh -lc "$1"; }
           sudo -l -U aidev | tee sudo.txt
@@ -89,6 +92,7 @@ jobs:
         run: sudo bash t3-cloud-setup.sh --user aidev --no-copy-keys
       - name: Assertions after second run
         run: |
+          cd /tmp
           uid=$(id -u aidev)
           sudo -u aidev env "XDG_RUNTIME_DIR=/run/user/$uid" sh -lc 't3 service status' | tee status2.txt
           grep -qi 'memory protection: *on' status2.txt
@@ -97,6 +101,7 @@ jobs:
           uid=$(id -u aidev)
           # aidev cannot read the runner's checkout, so hand it a copy.
           cp t3-cloud-setup.sh /tmp/t3-cloud-setup.sh && chmod 644 /tmp/t3-cloud-setup.sh
+          cd /tmp
           sudo -u aidev env "XDG_RUNTIME_DIR=/run/user/$uid" "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus" "HOME=/home/aidev" \
             bash /tmp/t3-cloud-setup.sh --uninstall
           state=$(sudo -u aidev env "XDG_RUNTIME_DIR=/run/user/$uid" systemctl --user is-active t3code || true)
