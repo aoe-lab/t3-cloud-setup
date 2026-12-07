@@ -107,7 +107,7 @@ done
 EOF
 ```
 
-You can also do step 4 first. The script's summary prints this same block, with your uid filled in and only the sshd / tailscaled units that exist on this machine.
+Do this step before step 4, so T3 starts with its OOM score already allowed. You can also do step 4 first: the script's summary prints this same block, with your uid filled in and only the sshd / tailscaled units that exist on this machine. In that order T3 is already running with the old score, so afterwards restart it as the AI user (`t3 service restart`, or run the script again) and check that `t3 service status` shows `Memory protection: on`. When the system part is in place, the script also reads the T3 process's `/proc/<pid>/oom_score_adj` and warns if it is not -900.
 
 **4. AI user: download the script, dry-run first, then run it**
 
@@ -187,6 +187,7 @@ bash t3-cloud-setup.sh
 ```bash
 bash t3-cloud-setup.sh --agents claude,codex
 # then log in to each (you are already aidev, no need to switch)
+export PATH="$HOME/.local/bin:$PATH"   # only in this session: it started before the script added the PATH line
 claude auth login
 codex login
 ```

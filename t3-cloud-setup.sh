@@ -321,7 +321,7 @@ step_account() {
     fi
   fi
   ok "$AI_USER is in no sudo/wheel/admin group, and 'sudo -n true' and 'sudo -n -l' fail"
-  SUMMARY_SUDO="none"
+  SUMMARY_SUDO="none found"   # a sudoers rule that asks for a password cannot be seen from here
   # These groups are not sudo, but each one is equal to root on most systems. Warn only.
   for g in $(id -nG); do
     case "$g" in docker|lxd|libvirt|disk)
@@ -667,6 +667,17 @@ protect_user() {
   run_sh 't3 service restart'
 }
 
+# The drop-in only takes effect when T3 starts after the user manager got its own -900
+# (the admin block). A T3 started earlier keeps the old score until it is restarted.
+check_t3_oom() {
+  local pid adj
+  pid=$(systemctl --user show --property=MainPID --value t3code 2>/dev/null || true)
+  case "$pid" in ''|0|*[!0-9]*) return 0 ;; esac
+  adj=$(cat "/proc/$pid/oom_score_adj" 2>/dev/null || true)
+  if [ "$adj" = -900 ]; then ok "T3 process $pid: oom_score_adj -900"; return 0; fi
+  warn "T3 process $pid has oom_score_adj '${adj:-unknown}', expected -900. Restart it as $AI_USER: t3 service restart; then check: cat /proc/\$(systemctl --user show -p MainPID --value t3code)/oom_score_adj"
+}
+
 step_protect() {
   log "Step 7: memory protection (mirrors T3 Code 0.1.14)"
   if [ "$DRY_RUN" != 1 ] && ! grep -qw memory /sys/fs/cgroup/cgroup.controllers 2>/dev/null; then
@@ -704,6 +715,7 @@ step_protect() {
     SUMMARY_MEMORY="NOT confirmed"
     warn "'t3 service status' does not show 'Memory protection: on'. Check with: t3 service status"
   fi
+  check_t3_oom
 }
 
 # ---------------------------------------------------------------- step 8
@@ -790,6 +802,8 @@ print_admin_todo() {
   if [ "$SYSTEM_PROTECT" = pending ]; then
     printf '\n[memory protection, system part]:\n'
     admin_protect_block
+    printf 'Then, as %s: restart T3 so the running process gets its OOM score, and check it:\n' "$AI_USER"
+    printf '  t3 service restart && t3 service status   # or run this script again; expect "Memory protection: on"\n'
   fi
   if [ "$SSH_KEYS" != ok ]; then
     printf '\n[SSH public key for %s] (copies the admin account'"'"'s keys; skip if you log in another way):\n' "$AI_USER"
@@ -806,7 +820,7 @@ step_summary() {
   fi
   local mem_color="" sudo_color="" ling="no"
   case "$SUMMARY_MEMORY" in on) mem_color=$O_GREEN ;; "NOT confirmed"|*waits*) mem_color=$O_YELLOW ;; esac
-  case "$SUMMARY_SUDO" in none) sudo_color=$O_GREEN ;; YES*) sudo_color=$O_YELLOW ;; esac
+  case "$SUMMARY_SUDO" in "none found") sudo_color=$O_GREEN ;; YES*) sudo_color=$O_YELLOW ;; esac
   [ "$LINGER_OK" = 0 ] || ling=yes
   printf '    User:              %s (uid %s, sudo: %s)\n' "$AI_USER" "$AI_UID" "$(paint "$sudo_color" "$SUMMARY_SUDO")"
   printf '    T3 version:        %s\n' "$ver"
@@ -834,6 +848,9 @@ EOF
   if [ ${#AGENTS_OK[@]} -gt 0 ]; then
     printf '\nInstalled agents are not logged in. Log in once per agent (in this session, or after ssh as %s):\n' "$AI_USER"
     local a
+    # The shell that started this script may predate the PATH line added in step 4.
+    # shellcheck disable=SC2016  # printed for the user to run
+    printf '  export PATH="$HOME/.local/bin:$PATH"   # only needed in this session; new logins have it\n'
     for a in "${AGENTS_OK[@]}"; do printf '  %s\n' "$(agent_login_hint "$a")"; done
     printf 'Logging in on a server prints a link: open it in the browser on your own computer to finish.\n'
   fi

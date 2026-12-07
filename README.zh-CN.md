@@ -103,7 +103,7 @@ done
 EOF
 ```
 
-也可以先跑第 4 步：脚本摘要会把这一段连同你的 uid 和这台机器上实际存在的 sshd / tailscaled 单元一起打印出来。
+这一步请在第 4 步之前做，这样 T3 启动时就能拿到它的 OOM 分数。也可以先跑第 4 步：脚本摘要会把这一段连同你的 uid 和这台机器上实际存在的 sshd / tailscaled 单元一起打印出来。按这个顺序做，T3 已经带着旧分数在跑，所以之后要以 AI 用户身份重启它（`t3 service restart`，或再跑一遍脚本），并确认 `t3 service status` 显示 `Memory protection: on`。系统部分做好后，脚本还会读 T3 进程的 `/proc/<pid>/oom_score_adj`，不是 -900 就打印警告。
 
 **4. AI 用户：下载脚本、先 dry-run、再真跑**
 
@@ -183,6 +183,7 @@ bash t3-cloud-setup.sh
 ```bash
 bash t3-cloud-setup.sh --agents claude,codex
 # 然后分别登录（已经在 aidev 下，不用再切）
+export PATH="$HOME/.local/bin:$PATH"   # 只有当前这个会话需要：它在脚本写入 PATH 那一行之前就启动了
 claude auth login
 codex login
 ```
