@@ -710,6 +710,7 @@ step_protect() {
 # Print the Allow* line to add when sshd restricts logins and excludes the AI user.
 check_sshd_allow() {
   local cfg users groups
+  [ -e /etc/ssh/sshd_config ] || return 0   # no sshd installed: nothing to check
   if [ ! -r /etc/ssh/sshd_config ]; then
     warn "Cannot read /etc/ssh/sshd_config, so sshd AllowUsers/AllowGroups were not checked. An administrator can check with: sudo sshd -T | grep -i '^allow'"
     return 0

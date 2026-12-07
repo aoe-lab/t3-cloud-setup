@@ -25,12 +25,12 @@
 
 管理员先在服务器上用 `sudo` 建一个专门给 AI 用的普通用户（示例 `aidev`），再切到这个用户跑一次脚本。脚本全程不用 sudo、不以 root 运行：它以这个用户装好 T3 Code 并让它一直在后台运行，你在自己电脑上的 T3 Code 通过 SSH 连上来用。需要 root 的几件事（建用户、开 linger、系统级内存保护、拷公钥）写成命令放在“快速开始”里，由管理员自己执行。
 
-**关键防护：AI 用户没有 sudo。** AI 在服务器上跑命令、改文件，只能动这个用户自己的目录，动不了系统，也碰不到你的管理员账号。脚本以这个用户运行；当前用户属于 sudo / wheel / admin 组，或 `sudo -n true` 能成功，脚本就报错停下，没有绕过开关。
+**关键防护：AI 用户没有 sudo。** AI 在服务器上跑命令、改文件，只能动这个用户自己的目录，动不了系统，也碰不到你的管理员账号。脚本以这个用户运行；当前用户属于 sudo / wheel / admin 组，或 `sudo -n true`、`sudo -n -l` 有一个能成功，脚本就报错停下，没有绕过开关。
 
 脚本按顺序做这些事（每步打印进度，重复跑不会出错）：
 
 1. 检查：Linux、systemd、不是 root、有 curl / tar / sha256sum（或 shasum）。
-2. 确认当前用户没有 sudo（不在 sudo / wheel / admin 组，`sudo -n true` 失败）。
+2. 确认当前用户没有 sudo（不在 sudo / wheel / admin 组，`sudo -n true` 和 `sudo -n -l` 都失败）。
 3. 确认管理员已开 `loginctl enable-linger`，自己设好 `XDG_RUNTIME_DIR` 和 `DBUS_SESSION_BUS_ADDRESS`，确认 `systemctl --user` 能用。
 4. 把 `~/.local/bin` 写进该用户的 `~/.profile` 和 `~/.bashrc`，非交互登录 shell 也能找到 `t3`、`claude` 等命令。
 5. 以该用户安装 T3 命令行，运行 `t3 service install` 装成常驻服务。

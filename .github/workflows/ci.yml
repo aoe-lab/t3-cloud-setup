@@ -115,7 +115,7 @@ jobs:
           as_ai sh -lc 'command -v t3'
           as_ai systemctl --user is-active t3code | tee active.txt
           grep -qx active active.txt
-          as_ai t3 service status
+          as_ai sh -lc 't3 service status'
       - name: Second run (idempotent)
         run: |
           cd /tmp

@@ -29,12 +29,12 @@ An administrator first uses `sudo` to create an ordinary user just for the AI (t
 
 The steps that need root (create the user, enable linger, system-level memory protection, copy the public key) are written as commands in the Quick start. The administrator runs them.
 
-**The key safeguard: the AI user has no sudo.** When the AI runs commands or edits files on the server, it can only touch that user's own directories. It cannot change the system or reach your administrator account. The script runs as that user. It stops with an error if the current user is in the sudo / wheel / admin group, or if `sudo -n true` succeeds. There is no switch to skip this check.
+**The key safeguard: the AI user has no sudo.** When the AI runs commands or edits files on the server, it can only touch that user's own directories. It cannot change the system or reach your administrator account. The script runs as that user. It stops with an error if the current user is in the sudo / wheel / admin group, or if `sudo -n true` or `sudo -n -l` succeeds. There is no switch to skip this check.
 
 The script does these steps in order (each prints progress, and running it again is safe):
 
 1. Check: Linux, systemd, not root, `curl` / `tar` / `sha256sum` (or `shasum`) present.
-2. Check that the current user has no sudo (not in a sudo / wheel / admin group, and `sudo -n true` fails).
+2. Check that the current user has no sudo (not in a sudo / wheel / admin group, and both `sudo -n true` and `sudo -n -l` fail).
 3. Check that the administrator enabled `loginctl enable-linger`. Set `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` itself. Check that `systemctl --user` works.
 4. Add `~/.local/bin` to the user's `~/.profile` and `~/.bashrc`, so non-interactive login shells find `t3`, `claude` and the like.
 5. Install the T3 command line as this user and run `t3 service install` to make it a persistent service.
