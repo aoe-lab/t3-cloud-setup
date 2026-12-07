@@ -2,11 +2,11 @@
 <p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a></p>
 <p align="center">Turn a fresh Linux server into a private cloud dev environment for T3 Code, with a dedicated AI user that has no sudo.</p>
 
-**Let an AI agent install it.** Paste this prompt into Claude Code, Codex or any coding agent that can SSH to your server:
+**Let an AI agent install it.** Log in to the server with your administrator account and start a coding agent there (Claude Code, Codex, ...), or use an agent that already reaches the server through your own key-based SSH setup. Then paste this prompt. It contains no server address or account: keep those out of prompts.
 
 ```text
-Set up my server as a T3 Code cloud dev box with https://github.com/aoe-lab/t3-cloud-setup.
-Server: ssh <admin-user>@<server>. AI user name: aidev.
+Set up this server as a T3 Code cloud dev box with https://github.com/aoe-lab/t3-cloud-setup.
+AI user name: aidev.
 1. Read README.md and t3-cloud-setup.sh in that repo first.
 2. Show me the administrator commands from the Quick start (create the user,
    enable linger, memory protection, optionally the SSH key) and let me run

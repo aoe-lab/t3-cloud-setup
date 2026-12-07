@@ -2,11 +2,11 @@
 <p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a></p>
 <p align="center">把一台全新的 Linux 服务器变成 T3 Code 的私有云开发环境，配一个没有 sudo 的专用 AI 用户。</p>
 
-**让 AI agent 帮你装。** 把下面这段 prompt 贴给 Claude Code、Codex 或任何能 SSH 到你服务器的编程 agent：
+**让 AI agent 帮你装。** 先用管理员账号登录到服务器，在上面打开一个编程 agent（Claude Code、Codex 等）；或者用一个已经通过你自己配好的免密 SSH 连到服务器的 agent。再把下面这段 prompt 贴给它。prompt 里不写服务器地址和账号，这些信息不要放进 prompt。
 
 ```text
-用 https://github.com/aoe-lab/t3-cloud-setup 把我的服务器配成 T3 Code 云开发机。
-服务器：ssh <管理员账号>@<服务器地址>。AI 用户名：aidev。
+用 https://github.com/aoe-lab/t3-cloud-setup 把这台服务器配成 T3 Code 云开发机。
+AI 用户名：aidev。
 1. 先读这个仓库的 README.zh-CN.md 和 t3-cloud-setup.sh。
 2. 把“快速开始”里的管理员命令（建用户、开 linger、内存保护，可选的 SSH 公钥）
    列给我看，由我自己在终端里执行；你不要自己执行这些命令。
