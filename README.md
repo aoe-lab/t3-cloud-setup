@@ -2,6 +2,21 @@
 <p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a></p>
 <p align="center">Turn a fresh Linux server into a private cloud dev environment for T3 Code, with a dedicated AI user that has no sudo.</p>
 
+**Let an AI agent install it.** Paste this prompt into Claude Code, Codex or any coding agent that can SSH to your server:
+
+```text
+Set up my server as a T3 Code cloud dev box with https://github.com/aoe-lab/t3-cloud-setup.
+Server: ssh <admin-user>@<server>. AI user name: aidev.
+1. Read README.md and t3-cloud-setup.sh in that repo first.
+2. Show me the administrator commands from the Quick start (create the user,
+   enable linger, memory protection) and let me run them myself in a terminal.
+   Do not run anything with sudo yourself.
+3. Switch to the AI user (sudo -iu aidev), run the script with --dry-run,
+   show me the plan, then run it for real.
+4. Report the summary and anything still left for an administrator.
+Never give the AI user sudo, and never run the script as root.
+```
+
 A script that turns a fresh Linux server into a private cloud dev environment for [T3 Code](https://t3.codes): a dedicated AI user with **no sudo**, T3 running as a persistent systemd user service, memory protection so a runaway agent cannot take down SSH, optional AI coding agents (any T3 Code provider: Claude Code, Codex, pi, Antigravity, Grok Build, OpenCode, Kiro, Muse Code, fx), and SSH login from your Mac. The administrator creates the AI user first; the script then runs **as that user, with no sudo and never as root**. Run it with `--dry-run` first to see the plan.
 
 Repo: <https://github.com/aoe-lab/t3-cloud-setup> · Issues: <https://github.com/aoe-lab/t3-cloud-setup/issues> · License: MIT (see [LICENSE](LICENSE))
