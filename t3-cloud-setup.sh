@@ -3,6 +3,8 @@
 # a dedicated, non-sudo AI user running T3 as a persistent systemd user service.
 #
 # Usage: sudo bash t3-cloud-setup.sh [options]     (see --help)
+# Undo (run as the AI user, no sudo): sudo -iu NAME bash -s -- --uninstall < t3-cloud-setup.sh
+# Project, issues, docs: https://github.com/aoe-lab/t3-cloud-setup
 #
 # Memory-protection drop-ins mirror T3 Code 0.1.14
 # (apps/server/src/cloud/serviceProtection.ts). Re-check them when T3 updates.
@@ -108,9 +110,10 @@ Options:
   --no-copy-keys               Do not copy SSH keys
   --port N                     Port for this T3 service (default: T3's own, 3773). Use another
                                port when a second T3 user runs on the same machine
-  --uninstall, --undo          Run as the AI user, without sudo (sudo -iu NAME bash t3-cloud-setup.sh
-                               --uninstall): stop and remove the T3 user service. Keeps the T3
-                               program, agents, Node.js, memory protection and the user itself
+  --uninstall, --undo          Run as the AI user, without sudo:
+                               sudo -iu NAME bash -s -- --uninstall < t3-cloud-setup.sh
+                               Stops and removes the T3 user service. Keeps the T3 program,
+                               agents, Node.js, memory protection and the user itself
   --dry-run                    Print commands and file contents; change nothing
   --quiet                      Print only step titles, warnings, errors and the summary
   --verbose                    Also print every command before it runs (like --dry-run's "+" lines)
@@ -119,6 +122,10 @@ Options:
   --help, -h                   Show this help
 
 Default access is local only: connect from your Mac over SSH.
+Try "sudo bash t3-cloud-setup.sh --dry-run" first: it prints the plan and changes nothing.
+
+Project and docs: https://github.com/aoe-lab/t3-cloud-setup
+Issues:           https://github.com/aoe-lab/t3-cloud-setup/issues
 EOF
 }
 
@@ -175,7 +182,8 @@ parse_args() {
   if [ "$UNINSTALL" = 1 ] && [ ${#INSTALL_ONLY[@]} -gt 0 ]; then
     die "Install-only options cannot be combined with --uninstall: ${INSTALL_ONLY[*]}"
   fi
-  [ -z "$PORT" ] || [[ $PORT =~ ^[0-9]{4,5}$ ]] || die "Invalid port: $PORT"
+  [ -z "$PORT" ] || { [[ $PORT =~ ^[0-9]{4,5}$ ]] && [ "$PORT" -ge 1024 ] && [ "$PORT" -le 65535 ]; } \
+    || die "Invalid port: $PORT (use 1024-65535)"
 }
 
 # ---------------------------------------------------------------- helpers
@@ -370,7 +378,7 @@ step_t3() {
   log "Step 5: install T3 Code CLI and background service"
   as_user 'curl -fsSL https://t3.codes/install.sh | sh'
   if [ -n "$PORT" ]; then
-    # T3 reads KEY=VALUE lines from ~/.t3/service.env (t3.codes/docs/background-service).
+    # T3 reads KEY=VALUE lines from ~/.t3/service.env (https://t3.codes/docs/background-service).
     as_user "mkdir -p ~/.t3 && touch ~/.t3/service.env && chmod 600 ~/.t3/service.env && sed -i '/^T3CODE_PORT=/d' ~/.t3/service.env && printf 'T3CODE_PORT=%s\\n' '$PORT' >> ~/.t3/service.env"
   fi
   as_user 't3 service install'
@@ -476,7 +484,7 @@ install_agent() {
     claude) as_user_batch 'curl -fsSL https://claude.ai/install.sh | bash' ;;
     # https://github.com/openai/codex README (installs to ~/.local/bin)
     codex)  as_user_batch 'curl -fsSL https://chatgpt.com/codex/install.sh | sh' ;;
-    # https://github.com/badlogic/pi-mono (packages/coding-agent README) and https://t3.codes/docs/providers-pi
+    # https://github.com/earendil-works/pi (packages/coding-agent README) and https://t3.codes/docs/providers-pi
     pi)     as_user_batch 'npm install -g --ignore-scripts @earendil-works/pi-coding-agent' ;;
     # https://antigravity.google/docs/getting-started (CLI tab; installs ~/.local/bin/agy)
     antigravity) as_user_batch 'curl -fsSL https://antigravity.google/cli/install.sh | bash' ;;
@@ -781,7 +789,7 @@ EOF
   if [ ${#AGENTS[@]} -gt 0 ]; then
     printf '\nAgents:\n'
     [ ${#AGENTS_OK[@]} -eq 0 ] || printf '    %s\n' "$(paint "$O_GREEN" "installed: ${AGENTS_OK[*]}")"
-    [ ${#AGENTS_FAILED[@]} -eq 0 ] || printf '    %s\n' "$(paint "$O_YELLOW" "FAILED:    ${AGENTS_FAILED[*]} (install by hand, see README)")"
+    [ ${#AGENTS_FAILED[@]} -eq 0 ] || printf '    %s\n' "$(paint "$O_YELLOW" "FAILED:    ${AGENTS_FAILED[*]} (install by hand, see https://github.com/aoe-lab/t3-cloud-setup#readme)")"
   fi
   if [ ${#AGENTS_OK[@]} -gt 0 ]; then
     printf '\nInstalled agents are not logged in. Log in once per agent:\n  sudo -iu %s\n' "$AI_USER"
@@ -816,7 +824,7 @@ uninstall_main() {
   local me uid t3bin port=""
   me=$(id -un); uid=$(id -u)
   if [ "$uid" -eq 0 ]; then
-    die "Do not run --uninstall as root. Switch to the AI user first, e.g.: sudo -iu NAME bash t3-cloud-setup.sh --uninstall"
+    die "Do not run --uninstall as root. Switch to the AI user first, e.g.: sudo -iu NAME bash -s -- --uninstall < t3-cloud-setup.sh"
   fi
   export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$uid}"
   if [ "$DRY_RUN" != 1 ]; then

@@ -1,6 +1,8 @@
 # 贡献指南
 
-欢迎提 PR。这个仓随缘维护，Issue 不保证回复，直接提 PR 最有效。
+欢迎提 PR。这个仓随缘维护，[Issue](https://github.com/aoe-lab/t3-cloud-setup/issues) 不保证回复，直接提 PR 最有效。
+
+流程：在 GitHub 上 fork [aoe-lab/t3-cloud-setup](https://github.com/aoe-lab/t3-cloud-setup)，在自己的分支上改，向 `main` 提 [PR](https://github.com/aoe-lab/t3-cloud-setup/pulls)。`main` 受保护，必须走 PR 并通过检查。
 
 ## 本地检查
 
@@ -35,7 +37,7 @@ PR 描述（模板里有三栏）必须写明：
 | `dry-run-rocky` | 在 `rockylinux:9` 容器里跑 `--dry-run` | 是 |
 | `install` | 在 GitHub 的 Ubuntu runner 上真装一遍：确认 AI 用户没有 sudo、`t3` 找得到、`Memory protection: on`、再跑一遍不出错，最后以 AI 用户身份跑 `--uninstall`，确认服务不在了、端口没在监听 | 否 |
 
-`install` 依赖 runner 上的 systemd 用户服务和外网，失败不一定是你的 PR 的问题。它标了 `continue-on-error`，所以失败时检查整体仍显示通过，请点开 job 看日志。
+`install` 目前在 GitHub 的 Ubuntu 26.04 runner 上能跑通，但它依赖 runner 上的 systemd 用户服务和外网，失败不一定是你的 PR 的问题。它标了 `continue-on-error`，所以失败时检查整体仍显示通过，请点开 job 看日志。
 
 ## 安全
 
