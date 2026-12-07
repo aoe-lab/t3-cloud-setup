@@ -19,6 +19,8 @@ Never give the AI user sudo, and never run the script as root.
 
 A script that turns a fresh Linux server into a private cloud dev environment for [T3 Code](https://t3.codes): a dedicated AI user with **no sudo**, T3 running as a persistent systemd user service, memory protection so a runaway agent cannot take down SSH, optional AI coding agents (any T3 Code provider: Claude Code, Codex, pi, Antigravity, Grok Build, OpenCode, Kiro, Muse Code, fx), and SSH login from your Mac. The administrator creates the AI user first; the script then runs **as that user, with no sudo and never as root**. Run it with `--dry-run` first to see the plan.
 
+<p align="center"><img src="docs/images/install-run.jpg" alt="A real run on Rocky Linux 10.2: T3 Code installed, memory protection on, nothing left for an administrator" width="760"></p>
+
 Repo: <https://github.com/aoe-lab/t3-cloud-setup> · Issues: <https://github.com/aoe-lab/t3-cloud-setup/issues> · License: MIT (see [LICENSE](LICENSE))
 
 ## What it does, and why

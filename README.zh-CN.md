@@ -17,6 +17,8 @@
 
 一个脚本，把一台全新的 Linux 服务器变成 [T3 Code](https://t3.codes) 的私有云开发环境：一个**没有 sudo** 的专用 AI 用户，T3 作为 systemd 用户服务常驻运行，内存保护让失控的 agent 拖不垮 SSH，可选安装 AI 编程 agent（T3 Code 支持的 provider：Claude Code、Codex、pi、Antigravity、Grok Build、OpenCode、Kiro、Muse Code、fx），再从你的 Mac 用 SSH 连上来。管理员先建好 AI 用户，脚本再**以这个用户运行，不用 sudo，也不用 root**。先用 `--dry-run` 看计划。
 
+<p align="center"><img src="docs/images/install-run.jpg" alt="在 Rocky Linux 10.2 上真实运行：T3 Code 装好、内存保护开启、没有留给管理员的事" width="760"></p>
+
 仓库：<https://github.com/aoe-lab/t3-cloud-setup> · 问题反馈：<https://github.com/aoe-lab/t3-cloud-setup/issues> · 许可：MIT（见 [LICENSE](LICENSE)）
 
 ## 做了什么，为什么
