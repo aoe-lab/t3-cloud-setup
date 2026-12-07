@@ -313,13 +313,21 @@ step_account() {
     soft_die "User '$AI_USER' is in the '$g' group, which gives sudo. Create a separate user for the AI that has no sudo (README Quick start), then run this script as that user."
     return 0
   fi
-  if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1 </dev/null; then
-    SUMMARY_SUDO="YES (sudo -n true works)"
-    soft_die "'sudo -n true' succeeds for '$AI_USER': it can use sudo. Create a separate user for the AI that has no sudo (README Quick start), then run this script as that user."
-    return 0
+  if command -v sudo >/dev/null 2>&1; then
+    if sudo -n true >/dev/null 2>&1 </dev/null || sudo -n -l >/dev/null 2>&1 </dev/null; then
+      SUMMARY_SUDO="YES (sudo -n works)"
+      soft_die "'sudo -n' succeeds for '$AI_USER': it has a sudo rule without a password. Create a separate user for the AI that has no sudo (README Quick start), then run this script as that user."
+      return 0
+    fi
   fi
-  ok "$AI_USER is in no sudo/wheel/admin group and 'sudo -n true' fails"
+  ok "$AI_USER is in no sudo/wheel/admin group, and 'sudo -n true' and 'sudo -n -l' fail"
   SUMMARY_SUDO="none"
+  # These groups are not sudo, but each one is equal to root on most systems. Warn only.
+  for g in $(id -nG); do
+    case "$g" in docker|lxd|libvirt|disk)
+      warn "'$AI_USER' is in the '$g' group, which is equal to root access on most systems. Remove it from that group unless you really need it" ;;
+    esac
+  done
 }
 
 # ---------------------------------------------------------------- step 3
@@ -597,6 +605,7 @@ admin_protect_block() {
   printf "sudo env uid=\"\$uid\" bash -s <<'ADMIN_EOF'\n"
   cat <<'ADMIN_EOF'
 set -e
+case "$uid" in ''|*[!0-9]*) echo "bad uid: '$uid'" >&2; exit 1 ;; esac
 w() { mkdir -p "/etc/systemd/system/$1.d"; printf '%s\n' "${@:2}" >"/etc/systemd/system/$1.d/90-t3code-protect.conf"; }
 w user.slice '[Slice]' MemoryLow=2G
 w "user-$uid.slice" '[Slice]' MemoryLow=2G
@@ -701,6 +710,10 @@ step_protect() {
 # Print the Allow* line to add when sshd restricts logins and excludes the AI user.
 check_sshd_allow() {
   local cfg users groups
+  if [ ! -r /etc/ssh/sshd_config ]; then
+    warn "Cannot read /etc/ssh/sshd_config, so sshd AllowUsers/AllowGroups were not checked. An administrator can check with: sudo sshd -T | grep -i '^allow'"
+    return 0
+  fi
   cfg=$(cat /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null | tr '[:upper:]' '[:lower:]' || true)
   users=$(grep -i '^allowusers ' <<<"$cfg" | head -n1 || true)
   groups=$(grep -i '^allowgroups ' <<<"$cfg" | head -n1 || true)
@@ -751,10 +764,8 @@ step_access() {
 # ---------------------------------------------------------------- step 10
 admin_ssh_block() {
   cat <<EOT
-home=\$(getent passwd $AI_USER | cut -d: -f6); grp=\$(id -gn $AI_USER)
-sudo install -d -m 700 -o $AI_USER -g "\$grp" "\$home/.ssh"
-cat ~/.ssh/authorized_keys | sudo tee -a "\$home/.ssh/authorized_keys" >/dev/null   # run once
-sudo chown $AI_USER:"\$grp" "\$home/.ssh/authorized_keys"; sudo chmod 600 "\$home/.ssh/authorized_keys"
+home=\$(getent passwd $AI_USER | cut -d: -f6)
+sudo -H -u $AI_USER sh -c 'umask 077; mkdir -p ~/.ssh; cat >> ~/.ssh/authorized_keys' < ~/.ssh/authorized_keys   # run once; running again appends duplicates
 command -v restorecon >/dev/null && sudo restorecon -R "\$home/.ssh"   # SELinux (RHEL/Rocky)
 EOT
 }
@@ -874,11 +885,15 @@ uninstall_main() {
   else
     local state
     state=$(systemctl --user is-active t3code 2>&1 || true)
-    if [ "$state" = active ]; then
-      warn "Service t3code is still active. Check: systemctl --user status t3code"
-      return 1
-    fi
-    ok "Service t3code: ${state:-not found}"
+    case "$state" in
+      inactive|failed|unknown) ok "Service t3code: $state" ;;
+      active)
+        warn "Service t3code is still active. Check: systemctl --user status t3code"
+        return 1 ;;
+      *)
+        warn "Cannot tell whether service t3code is stopped (systemctl --user said: $state). Check: systemctl --user status t3code"
+        return 1 ;;
+    esac
     if command -v ss >/dev/null 2>&1; then
       if ss -ltn 2>/dev/null | grep -qE ":${port}[[:space:]]"; then
         warn "Port $port is still listening (another process?). Check: ss -ltnp | grep :$port"

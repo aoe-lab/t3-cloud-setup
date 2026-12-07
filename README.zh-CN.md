@@ -1,6 +1,6 @@
-[English](README.md)
-
-# t3-cloud-setup
+<h1 align="center">t3-cloud-setup</h1>
+<p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a></p>
+<p align="center">把一台全新的 Linux 服务器变成 T3 Code 的私有云开发环境，配一个没有 sudo 的专用 AI 用户。</p>
 
 一个脚本，把一台全新的 Linux 服务器变成 [T3 Code](https://t3.codes) 的私有云开发环境：一个**没有 sudo** 的专用 AI 用户，T3 作为 systemd 用户服务常驻运行，内存保护让失控的 agent 拖不垮 SSH，可选安装 AI 编程 agent（T3 Code 支持的 provider：Claude Code、Codex、pi、Antigravity、Grok Build、OpenCode、Kiro、Muse Code、fx），再从你的 Mac 用 SSH 连上来。管理员先建好 AI 用户，脚本再**以这个用户运行，不用 sudo，也不用 root**。先用 `--dry-run` 看计划。
 
@@ -50,14 +50,14 @@ Rocky / RHEL 系和 Debian / Ubuntu 系这两条命令写法相同（两边的 `
 **2. 管理员（可选）：给 AI 用户放 SSH 公钥**（把自己账号里已有的公钥拷过去）
 
 ```bash
-home=$(getent passwd aidev | cut -d: -f6); grp=$(id -gn aidev)
-sudo install -d -m 700 -o aidev -g "$grp" "$home/.ssh"
-cat ~/.ssh/authorized_keys | sudo tee -a "$home/.ssh/authorized_keys" >/dev/null   # 只执行一次，重复执行会追加重复行
-sudo chown aidev:"$grp" "$home/.ssh/authorized_keys"; sudo chmod 600 "$home/.ssh/authorized_keys"
-command -v restorecon >/dev/null && sudo restorecon -R "$home/.ssh"               # SELinux（RHEL / Rocky）需要
+home=$(getent passwd aidev | cut -d: -f6)
+sudo -H -u aidev sh -c 'umask 077; mkdir -p ~/.ssh; cat >> ~/.ssh/authorized_keys' < ~/.ssh/authorized_keys   # 只执行一次，重复执行会追加重复行
+command -v restorecon >/dev/null && sudo restorecon -R "$home/.ssh"                                          # SELinux（RHEL / Rocky）需要
 ```
 
-不放公钥也行，你可以用别的方式登录这个用户。脚本只提示 sshd 的 `AllowUsers` / `AllowGroups`，不会改 sshd 配置。
+文件由 `aidev` 自己写，不是 root 写，所以 `aidev` 家目录里的符号链接骗不了 root 写到别处。`restorecon` 以 root 运行，它不跟随链接。
+
+不放公钥也行，你可以用别的方式登录这个用户。脚本只提示 sshd 的 `AllowUsers` / `AllowGroups`，不会改 sshd 配置；`/etc/ssh/sshd_config` 读不了时（RHEL 系权限是 600）它查不了，只打印警告，你可以自己用 `sudo sshd -T | grep -i '^allow'` 查。
 
 **3. 管理员：内存保护的系统部分**（要 root 的几份 drop-in；不想要内存保护，跳过这步并给脚本加 `--no-protect`）
 
@@ -65,6 +65,7 @@ command -v restorecon >/dev/null && sudo restorecon -R "$home/.ssh"             
 uid=$(id -u aidev)
 sudo env uid="$uid" bash -s <<'EOF'
 set -e
+case "$uid" in ''|*[!0-9]*) echo "bad uid: '$uid'" >&2; exit 1 ;; esac
 w() { mkdir -p "/etc/systemd/system/$1.d"; printf '%s\n' "${@:2}" >"/etc/systemd/system/$1.d/90-t3code-protect.conf"; }
 w user.slice '[Slice]' MemoryLow=2G
 w "user-$uid.slice" '[Slice]' MemoryLow=2G
@@ -201,9 +202,19 @@ bash t3-cloud-setup.sh --lan
 
 ## 在 Rocky Linux 10.2 上的实测
 
-**新流程（AI 用户自己运行、不用 sudo、管理员命令写在 README）还没有在真机上跑过。** 下面的实测是旧流程（管理员用 `sudo` 以 root 运行脚本）的结果；其中只有“由 AI 用户自己跑 `--uninstall`”这一项和新流程相同。新流程的检查目前只有 `--dry-run`、shellcheck 和 CI 的 `install` 任务（Ubuntu runner）。
+现行流程（管理员先建用户，AI 用户 `sudo -iu` 切过去自己运行脚本，不用 sudo）在一台 Rocky Linux 10.2 上真跑过，参数是 `--port 3774 --agents claude,codex,antigravity,pi`，结果正常：
 
-旧流程下，一台 Rocky Linux 10.2 上真跑过（`--port 3774 --agents claude,codex,antigravity,pi`，再用 `--uninstall` 卸载），全部成功：
+- 账号检查通过。
+- linger 和 `systemctl --user` 正常。
+- T3 0.1.14 装成服务，监听 `127.0.0.1:3774`。
+- Claude Code、Codex、Antigravity（`agy`）、pi 都装好了。
+- 内存保护显示 `on`。
+- 重复运行脚本是安全的。
+- `--dry-run` 不改任何东西。
+
+CI 的 `install` 任务还没有通过过，所以 CI 没有验证真实安装；CI 跑的是 lint 和 dry-run。
+
+下面是更早的结果，来自旧流程（管理员用 `sudo` 以 root 运行脚本；同一台机器，再用 `--uninstall` 卸载）。现行流程没有重测这些，只有 `--uninstall` 没变：
 
 - `sudo -l -U` 显示 AI 用户不能用 sudo。
 - `--port 3774` 生效：第二个 T3 服务只听 `127.0.0.1:3774`，和同机已有的 3773 不冲突。
@@ -275,21 +286,21 @@ sudo rm -f /etc/systemd/system/{user.slice,system.slice,sshd.service,ssh.service
 sudo systemctl daemon-reload
 ```
 
-只想撤销内存保护、保留用户：删掉上面“内存保护写了什么”表里的所有 `90-t3code-protect.conf`，再 `daemon-reload`；用户侧再执行 `systemctl --user daemon-reload` 并 `t3 service restart`。有 sudo 的账号也可以直接 `sudo -iu aidev t3 service protect --undo`。
+只想撤销内存保护、保留用户：删掉上面“内存保护写了什么”表里的所有 `90-t3code-protect.conf`，再 `daemon-reload`；用户侧再执行 `systemctl --user daemon-reload` 并 `t3 service restart`。
 
 ## 已知限制
 
-- 新流程（AI 用户自己运行、不用 sudo）还没有在真机上跑过，只有 `--dry-run`、shellcheck 和 CI 的 `install` 任务（Ubuntu runner）验证过；旧流程只测过一台 Rocky Linux 10.2（见上）。Ubuntu / Debian，以及 grok、opencode、kiro、muse、fx 的安装分支没有真机实测。请先用 `--dry-run` 看计划，再在可丢弃的新主机上试。
+- 现行流程只在一台 Rocky Linux 10.2 上真跑过（见上）。CI 的 `install` 任务还没有通过过，所以 CI 没有验证它。Ubuntu / Debian，以及 grok、opencode、kiro、muse、fx 的安装分支没有真机实测。请先用 `--dry-run` 看计划，再在可丢弃的新主机上试。
 - 内存保护照抄 T3 0.1.14；T3 升级后实现可能变化，请对照 `t3 service protect` 复核。
 - 用户的 `~/.bashrc` 在 Ubuntu 默认模板里对非交互 shell 会提前返回，所以真正起作用的是 `~/.profile`；RHEL 系的 `~/.bash_profile` 会读 `~/.bashrc`。
 - 新建的用户没有密码，靠 SSH 公钥登录。个别发行版会拒绝登录被锁定的账号（需要 `UsePAM yes`）。
-- “没有 sudo”的检查只看用户组（sudo / wheel / admin）和 `sudo -n true`。用户不在这些组、sudoers 里却单独给它配了需要密码的规则，脚本发现不了。
+- “没有 sudo”的检查看用户组（sudo / wheel / admin）、`sudo -n true` 和 `sudo -n -l`。用户不在这些组、sudoers 里却单独给它配了需要密码的规则，脚本发现不了。`docker`、`lxd`、`libvirt`、`disk` 组在多数系统上等同于 root，脚本只警告，不拒绝。
 - 脚本不能替管理员做 root 的事：linger 没开它直接报错；系统级内存保护和 SSH 公钥只打印命令。管理员那部分是否已做，靠看 `/etc/systemd/system/.../90-t3code-protect.conf` 在不在和 `~/.ssh/authorized_keys` 是否有内容判断。
-- 脚本只提示 `AllowUsers` / `AllowGroups`，不会改 sshd 配置；`Match` 块里的限制检查不到。
+- 脚本只提示 `AllowUsers` / `AllowGroups`，不会改 sshd 配置；`Match` 块里的限制检查不到。AI 用户读不了 `/etc/ssh/sshd_config` 时完全查不了，只打印警告和 `sudo sshd -T | grep -i '^allow'`。
 - 内核没有 memory cgroup 控制器时（例如树莓派默认），只有 OOM 分数生效。
 - Node.js 二进制包只支持 x86_64 和 arm64 的 Linux（glibc）。
 - 只支持 Linux + systemd；不处理防火墙。
-- CI 里的 `install` 任务在 GitHub 的 Ubuntu runner 上，先用 sudo 建 `aidev` 并开 linger，再以 `aidev` 身份真装一遍（安装、重复安装、卸载）。但它依赖 runner 的 systemd 用户服务和外网，runner 镜像或网络变化都可能让它失败，所以不要求它通过才能合并（见 [CONTRIBUTING.md](CONTRIBUTING.md)）。
+- CI 里的 `install` 任务在 GitHub 的 Ubuntu runner 上，先用 sudo 建 `aidev` 并开 linger，再以 `aidev` 身份真装一遍（安装、重复安装、卸载）。它还没有通过过。它依赖 runner 的 systemd 用户服务和外网，runner 镜像或网络变化都可能让它失败，所以不要求它通过才能合并（见 [CONTRIBUTING.md](CONTRIBUTING.md)）。
 
 ## 维护和贡献
 

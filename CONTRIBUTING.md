@@ -37,7 +37,7 @@ PR 描述（模板里有三栏）必须写明：
 | `dry-run-rocky` | 在 `rockylinux:9` 容器里建一个普通用户，以它跑 `--dry-run` | 是 |
 | `install` | 在 GitHub 的 Ubuntu runner 上用 sudo 建 `aidev` 并开 linger，把脚本拷到 `/tmp`，以 `aidev` 身份（带 `XDG_RUNTIME_DIR` 和 DBUS 地址）真装一遍：确认 `aidev` 没有 sudo、`t3` 找得到、服务在跑、再跑一遍不出错，最后 `--uninstall`，确认服务不在了、端口没在监听 | 否 |
 
-`install` 依赖 runner 上的 systemd 用户服务和外网，“AI 用户自己运行”的新流程还没有在 CI 上跑过一遍，失败不一定是你的 PR 的问题。它标了 `continue-on-error`，所以失败时检查整体仍显示通过，请点开 job 看日志。
+`install` 依赖 runner 上的 systemd 用户服务和外网，这个任务还没有通过过，所以 CI 目前没有验证真实安装；失败不一定是你的 PR 的问题。它标了 `continue-on-error`，所以失败时检查整体仍显示通过，请点开 job 看日志。
 
 ## 安全
 

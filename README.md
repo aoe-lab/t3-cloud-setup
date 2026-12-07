@@ -1,6 +1,6 @@
-[简体中文](README.zh-CN.md)
-
-# t3-cloud-setup
+<h1 align="center">t3-cloud-setup</h1>
+<p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a></p>
+<p align="center">Turn a fresh Linux server into a private cloud dev environment for T3 Code, with a dedicated AI user that has no sudo.</p>
 
 A script that turns a fresh Linux server into a private cloud dev environment for [T3 Code](https://t3.codes): a dedicated AI user with **no sudo**, T3 running as a persistent systemd user service, memory protection so a runaway agent cannot take down SSH, optional AI coding agents (any T3 Code provider: Claude Code, Codex, pi, Antigravity, Grok Build, OpenCode, Kiro, Muse Code, fx), and SSH login from your Mac. The administrator creates the AI user first; the script then runs **as that user, with no sudo and never as root**. Run it with `--dry-run` first to see the plan.
 
@@ -52,14 +52,14 @@ These two commands are the same on Rocky / RHEL and on Debian / Ubuntu (on both,
 **2. Administrator (optional): give the AI user an SSH public key** (copies the keys from your own account)
 
 ```bash
-home=$(getent passwd aidev | cut -d: -f6); grp=$(id -gn aidev)
-sudo install -d -m 700 -o aidev -g "$grp" "$home/.ssh"
-cat ~/.ssh/authorized_keys | sudo tee -a "$home/.ssh/authorized_keys" >/dev/null   # run once; running again appends duplicate lines
-sudo chown aidev:"$grp" "$home/.ssh/authorized_keys"; sudo chmod 600 "$home/.ssh/authorized_keys"
-command -v restorecon >/dev/null && sudo restorecon -R "$home/.ssh"               # needed with SELinux (RHEL / Rocky)
+home=$(getent passwd aidev | cut -d: -f6)
+sudo -H -u aidev sh -c 'umask 077; mkdir -p ~/.ssh; cat >> ~/.ssh/authorized_keys' < ~/.ssh/authorized_keys   # run once; running again appends duplicate lines
+command -v restorecon >/dev/null && sudo restorecon -R "$home/.ssh"                                          # needed with SELinux (RHEL / Rocky)
 ```
 
-You can skip the key and log in to this user another way. The script only warns about sshd `AllowUsers` / `AllowGroups`. It does not change the sshd configuration.
+The file is written by `aidev` itself, not by root, so a symbolic link in `aidev`'s home cannot make root write somewhere else. `restorecon` runs as root; it does not follow links.
+
+You can skip the key and log in to this user another way. The script only warns about sshd `AllowUsers` / `AllowGroups`, and it cannot read them when `/etc/ssh/sshd_config` is not readable (mode 600 on RHEL family). In that case it warns and you can check with `sudo sshd -T | grep -i '^allow'`. It does not change the sshd configuration.
 
 **3. Administrator: the system part of memory protection** (the drop-ins that need root. If you do not want memory protection, skip this step and add `--no-protect` to the script)
 
@@ -67,6 +67,7 @@ You can skip the key and log in to this user another way. The script only warns 
 uid=$(id -u aidev)
 sudo env uid="$uid" bash -s <<'EOF'
 set -e
+case "$uid" in ''|*[!0-9]*) echo "bad uid: '$uid'" >&2; exit 1 ;; esac
 w() { mkdir -p "/etc/systemd/system/$1.d"; printf '%s\n' "${@:2}" >"/etc/systemd/system/$1.d/90-t3code-protect.conf"; }
 w user.slice '[Slice]' MemoryLow=2G
 w "user-$uid.slice" '[Slice]' MemoryLow=2G
@@ -203,9 +204,19 @@ If you used `--agents`, log in once first: `ssh mycloud`, then run the login com
 
 ## Test results on Rocky Linux 10.2
 
-**The new flow (the AI user runs the script itself, no sudo, administrator commands in this README) has not been run on a real machine yet.** The results below are from the old flow, where an administrator ran the script with `sudo` as root. Only one item is the same in the new flow: running `--uninstall` as the AI user. For the new flow, the only checks so far are `--dry-run`, shellcheck, and CI's `install` job (Ubuntu runner).
+The current flow (the administrator creates the user, then the AI user runs the script after `sudo -iu`, with no sudo) was run for real on one Rocky Linux 10.2 machine, with `--port 3774 --agents claude,codex,antigravity,pi`. It worked:
 
-With the old flow, this was run for real on one Rocky Linux 10.2 machine (`--port 3774 --agents claude,codex,antigravity,pi`, then uninstalled with `--uninstall`). Everything succeeded:
+- The account checks passed.
+- Linger and `systemctl --user` worked.
+- T3 0.1.14 was installed as a service and listened on `127.0.0.1:3774`.
+- Claude Code, Codex, Antigravity (`agy`) and pi were installed.
+- Memory protection showed `on`.
+- Running the script again was safe.
+- `--dry-run` changed nothing.
+
+CI's `install` job has not passed yet, so CI does not verify a real install. CI runs lint and the dry-runs.
+
+Earlier results, from the previous flow (an administrator ran the script as root with `sudo`; the same machine, then uninstalled with `--uninstall`). These were not repeated for the current flow, except that `--uninstall` is unchanged:
 
 - `sudo -l -U` showed that the AI user cannot use sudo.
 - `--port 3774` worked: the second T3 service listened only on `127.0.0.1:3774` and did not clash with the existing 3773 on the same machine.
@@ -277,21 +288,21 @@ sudo rm -f /etc/systemd/system/{user.slice,system.slice,sshd.service,ssh.service
 sudo systemctl daemon-reload
 ```
 
-To undo only memory protection and keep the user: delete every `90-t3code-protect.conf` listed in the table in "What memory protection writes", then run `daemon-reload`. For the user part, also run `systemctl --user daemon-reload` and `t3 service restart`. An account with sudo can also run `sudo -iu aidev t3 service protect --undo`.
+To undo only memory protection and keep the user: delete every `90-t3code-protect.conf` listed in the table in "What memory protection writes", then run `daemon-reload`. For the user part, also run `systemctl --user daemon-reload` and `t3 service restart`.
 
 ## Known limitations
 
-- The new flow (the AI user runs the script, no sudo) has not been run on a real machine. It was checked only by `--dry-run`, shellcheck and CI's `install` job (Ubuntu runner). The old flow was tested only on one Rocky Linux 10.2 machine (see above). Ubuntu / Debian and the install branches for grok, opencode, kiro, muse and fx have not been tested on real machines. Use `--dry-run` to see the plan first, then try it on a fresh machine you can throw away.
+- The current flow was run for real only on one Rocky Linux 10.2 machine (see above). CI's `install` job has not passed yet, so CI does not verify it. Ubuntu / Debian and the install branches for grok, opencode, kiro, muse and fx have not been tested on real machines. Use `--dry-run` to see the plan first, then try it on a fresh machine you can throw away.
 - Memory protection copies T3 0.1.14. The implementation may change when T3 is upgraded. Compare with `t3 service protect`.
 - In the default Ubuntu `~/.bashrc` template, non-interactive shells return early, so the line that really works is in `~/.profile`. On RHEL-family systems `~/.bash_profile` reads `~/.bashrc`.
 - A newly created user has no password and logs in with an SSH public key. Some distributions refuse to log in a locked account (this needs `UsePAM yes`).
-- The "no sudo" check looks only at the groups (sudo / wheel / admin) and `sudo -n true`. If a user is in none of those groups but has its own password-protected rule in sudoers, the script cannot see it.
+- The "no sudo" check looks at the groups (sudo / wheel / admin), `sudo -n true` and `sudo -n -l`. A sudo rule that asks for a password, for a user in none of those groups, cannot be seen. Membership of the `docker`, `lxd`, `libvirt` or `disk` group is equal to root access on most systems. The script only warns about it and does not refuse.
 - The script cannot do root work for the administrator. If linger is off it stops with an error. For the system-level memory protection and the SSH public key it only prints commands. It judges whether the administrator part is done by whether `/etc/systemd/system/.../90-t3code-protect.conf` exists and whether `~/.ssh/authorized_keys` has content.
-- The script only warns about `AllowUsers` / `AllowGroups`. It does not change the sshd configuration, and it cannot see restrictions inside `Match` blocks.
+- The script only warns about `AllowUsers` / `AllowGroups`. It does not change the sshd configuration, and it cannot see restrictions inside `Match` blocks. When `/etc/ssh/sshd_config` is not readable by the AI user it cannot check at all and prints a warning with `sudo sshd -T | grep -i '^allow'`.
 - Without the memory cgroup controller in the kernel (for example the default on a Raspberry Pi), only the OOM scores apply.
 - The Node.js binary supports only x86_64 and arm64 Linux (glibc).
 - Linux with systemd only. It does not touch the firewall.
-- CI's `install` job runs on a GitHub Ubuntu runner. It first uses sudo to create `aidev` and enable linger, then runs the real install as `aidev` (install, repeat install, uninstall). It depends on the runner's systemd user services and the internet, and a runner image or network change can make it fail, so it is not required for merging (see [CONTRIBUTING.md](CONTRIBUTING.md)).
+- CI's `install` job runs on a GitHub Ubuntu runner. It first uses sudo to create `aidev` and enable linger, then runs the real install as `aidev` (install, repeat install, uninstall). It has not passed yet. It depends on the runner's systemd user services and the internet, and a runner image or network change can make it fail, so it is not required for merging (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 
 ## Maintenance and contributing
 
