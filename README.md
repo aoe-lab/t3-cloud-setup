@@ -2,7 +2,7 @@
 
 One command turns a fresh Linux server into a private cloud dev environment for [T3 Code](https://t3.codes): a dedicated AI user with **no sudo**, T3 running as a persistent systemd user service, memory protection so a runaway agent cannot take down SSH, optional AI coding agents (any T3 Code provider: Claude Code, Codex, pi, Antigravity, Grok Build, OpenCode, Kiro, Muse Code, fx), and SSH login from your Mac. Run it with `--dry-run` first to see the plan.
 
-License: MIT (see LICENSE)
+Repo: <https://github.com/aoe-lab/t3-cloud-setup> · Issues: <https://github.com/aoe-lab/t3-cloud-setup/issues> · License: MIT (see [LICENSE](LICENSE))
 
 ## 做了什么，为什么
 
@@ -34,11 +34,24 @@ License: MIT (see LICENSE)
 
 ## 用法
 
+在服务器上，用有 sudo 的管理员账号：
+
 ```bash
-curl -fsSLO https://example.com/t3-cloud-setup.sh   # 换成你拿到脚本的地址
-sudo bash t3-cloud-setup.sh --dry-run               # 先看计划，不改系统
+curl -fsSLO https://raw.githubusercontent.com/aoe-lab/t3-cloud-setup/main/t3-cloud-setup.sh
+less t3-cloud-setup.sh                              # 先看一遍脚本内容，它会以 root 运行
+sudo bash t3-cloud-setup.sh --dry-run               # 再看计划，不改系统
 sudo bash t3-cloud-setup.sh                         # 确认没问题再真跑
 ```
+
+也可以克隆整个仓库（方便切到某个版本、看提交记录）：
+
+```bash
+git clone https://github.com/aoe-lab/t3-cloud-setup.git
+cd t3-cloud-setup
+sudo bash t3-cloud-setup.sh --dry-run
+```
+
+不建议 `curl ... | sudo bash` 这种不看内容就以 root 运行的写法。
 
 输出分级：步骤标题（蓝色粗体）、`OK`（绿）、`WARN`（黄）、`ERROR`（红）、将执行的命令（青色，`+` 开头）。只有在终端里才上色；被管道或重定向时是纯文本，可以放心 `grep`。
 
@@ -74,7 +87,7 @@ sudo bash t3-cloud-setup.sh                         # 确认没问题再真跑
 |---|---|---|---|---|---|
 | `claude` | `claude` | 是：`curl -fsSL https://claude.ai/install.sh \| bash` | 否 | `claude auth login` | [官方文档](https://code.claude.com/docs/en/setup) |
 | `codex` | `codex` | 是：`curl -fsSL https://chatgpt.com/codex/install.sh \| sh` | 否 | `codex login` | [openai/codex](https://github.com/openai/codex)、[T3 Codex 页](https://t3.codes/docs/providers-codex) |
-| `pi` | `pi` | 是：`npm install -g --ignore-scripts @earendil-works/pi-coding-agent` | 是，22.19+ | 运行 `pi`，再输入 `/login` | [pi-mono](https://github.com/badlogic/pi-mono/tree/main/packages/coding-agent)、[T3 Pi 页](https://t3.codes/docs/providers-pi) |
+| `pi` | `pi` | 是：`npm install -g --ignore-scripts @earendil-works/pi-coding-agent` | 是，22.19+ | 运行 `pi`，再输入 `/login` | [earendil-works/pi](https://github.com/earendil-works/pi/tree/main/packages/coding-agent)、[T3 Pi 页](https://t3.codes/docs/providers-pi) |
 | `antigravity` | `agy` | 是：`curl -fsSL https://antigravity.google/cli/install.sh \| bash` | 否 | 运行 `agy`，它打印一个链接，在你电脑的浏览器里登录，再把页面给的授权码粘贴回终端 | [Antigravity 文档](https://antigravity.google/docs/getting-started)、[登录说明](https://antigravity.google/docs/install)、[T3 Antigravity 页](https://t3.codes/docs/providers-antigravity) |
 | `grok`（Grok Build） | `grok` | 是：`curl -fsSL https://x.ai/cli/install.sh \| bash` | 是，22.13+（T3 的 Grok Build 页要求） | `grok login --device-auth`（无浏览器的服务器用） | [xai-org/grok-build](https://github.com/xai-org/grok-build)、[T3 Grok 页](https://t3.codes/docs/providers-grok) |
 | `opencode` | `opencode` | 是：`npm install -g @opencode/cli` | 是（走 npm）。官方没写版本，脚本用同一套 22.19+ | 运行 `opencode`，再输入 `/connect` | [OpenCode 文档](https://opencode.ai/docs/)、[T3 OpenCode 页](https://t3.codes/docs/providers-opencode) |
@@ -151,6 +164,7 @@ sudo bash t3-cloud-setup.sh --lan
 - `sh -lc "command -v t3 claude"` 两个命令都能找到。
 - T3 0.1.14 正常；Claude Code 2.1.337、Codex CLI 0.174.0、Antigravity CLI（`agy`）、pi 四个 agent 都装上了，装的过程中没有弹出任何提问。
 - 由 AI 用户自己跑 `--uninstall`（不用 sudo）：服务删掉，3774 不再监听，同机 3773 上的另一个 T3 服务不受影响。
+- 安装过程中按 Ctrl+C 能停下来：脚本会转发中断信号，停掉正在运行的第三方安装脚本，再退出。
 - 重启服务后马上查 `t3 service status`，有时还看不到 `Memory protection: on`，过几秒才出现。脚本现在每 2 秒查一次，最多等约 20 秒，超时才警告。
 
 grok、opencode、kiro、muse、fx 的安装分支还没有在真机上跑过；这次 Node.js 是复用机器上已有的 v26。
@@ -180,9 +194,12 @@ grok、opencode、kiro、muse、fx 的安装分支还没有在真机上跑过；
 `--uninstall`（别名 `--undo`）由 **AI 用户自己**跑，**不要 sudo**，也不带 `--user`。它只停掉并删掉 T3 的用户级服务，用户本身留着：
 
 ```bash
-sudo -iu aidev bash t3-cloud-setup.sh --uninstall --dry-run   # 先看
-sudo -iu aidev bash t3-cloud-setup.sh --uninstall
+# 在管理员账号的目录里（脚本文件在那儿），用标准输入把脚本交给 aidev 跑：
+sudo -iu aidev bash -s -- --uninstall --dry-run < t3-cloud-setup.sh   # 先看
+sudo -iu aidev bash -s -- --uninstall < t3-cloud-setup.sh
 ```
+
+`sudo -iu` 会先切到 aidev 的家目录，aidev 读不到管理员目录里的文件，所以脚本用 `< t3-cloud-setup.sh` 从标准输入交过去；不想保存文件，也可以 `curl -fsSL https://raw.githubusercontent.com/aoe-lab/t3-cloud-setup/main/t3-cloud-setup.sh | sudo -iu aidev bash -s -- --uninstall`。已经在 aidev 账号下、脚本也在手边，直接 `bash t3-cloud-setup.sh --uninstall` 即可。
 
 以 root 运行会报错退出，提示切到 AI 用户再跑。脚本做的事：
 
@@ -223,14 +240,14 @@ sudo systemctl daemon-reload
 - 内核没有 memory cgroup 控制器时（例如树莓派默认），只有 OOM 分数生效。
 - Node.js 二进制包只支持 x86_64 和 arm64 的 Linux（glibc）。
 - 只支持 Linux + systemd；不处理防火墙。
-- CI 里的 `install` 任务在 GitHub 的 runner 上真装一遍，但它依赖 runner 的 systemd 用户服务（lingering、用户总线）和外网，没有实际跑通前不能保证稳定，所以不要求它通过才能合并（见 CONTRIBUTING.md）。
+- CI 里的 `install` 任务在 GitHub 的 Ubuntu 26.04 runner 上真装一遍（安装、重复安装、卸载都跑通了）。但它依赖 runner 的 systemd 用户服务和外网，runner 镜像或网络变化都可能让它失败，所以不要求它通过才能合并（见 [CONTRIBUTING.md](CONTRIBUTING.md)）。
 
 ## 维护和贡献
 
 这个仓随缘维护：
 
-- Issue 不保证回复。遇到问题，最好直接提 PR。
-- 本地怎么检查、PR 要写什么、CI 各项检查的含义，见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+- [Issues](https://github.com/aoe-lab/t3-cloud-setup/issues) 不保证回复。遇到问题，最好直接提 [PR](https://github.com/aoe-lab/t3-cloud-setup/pulls)。
+- 本地怎么检查、PR 要写什么、CI 各项检查的含义，见 [CONTRIBUTING.md](CONTRIBUTING.md)。`main` 受保护，改动都要走 PR。
 - 提 PR 时请写明在哪个发行版、哪个 T3 Code 版本上实测过。内存保护那一段跟着 T3 的实现走，T3 升级后最可能要改的是它。
 - 欢迎 fork 按自己的需要改。改好的地方，欢迎提 PR 交回本仓，让后来的人也能用上。
 
