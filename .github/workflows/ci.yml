@@ -36,18 +36,27 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The runner user has sudo, so the script only warns about it in a dry run.
       - name: Default
-        run: sudo bash t3-cloud-setup.sh --dry-run
+        run: bash t3-cloud-setup.sh --dry-run
       - name: Two agents
-        run: sudo bash t3-cloud-setup.sh --dry-run --agents claude,codex
+        run: bash t3-cloud-setup.sh --dry-run --agents claude,codex
       - name: Every agent (Node.js branch)
-        run: sudo bash t3-cloud-setup.sh --dry-run --agents claude,codex,pi,antigravity,grok,opencode,kiro,muse,fx
+        run: bash t3-cloud-setup.sh --dry-run --agents claude,codex,pi,antigravity,grok,opencode,kiro,muse,fx
       - name: Port and no protection
-        run: sudo bash t3-cloud-setup.sh --dry-run --port 3774 --no-protect
+        run: bash t3-cloud-setup.sh --dry-run --port 3774 --no-protect
+      - name: Uninstall plan
+        run: bash t3-cloud-setup.sh --uninstall --dry-run
       - name: Unknown agent must fail
         run: |
-          if sudo bash t3-cloud-setup.sh --dry-run --agents bogus; then
+          if bash t3-cloud-setup.sh --dry-run --agents bogus; then
             echo "--agents bogus should have failed" >&2
+            exit 1
+          fi
+      - name: Running as root must fail
+        run: |
+          if sudo bash t3-cloud-setup.sh --dry-run; then
+            echo "running as root should have failed" >&2
             exit 1
           fi
 
@@ -60,12 +69,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Dry run on Rocky Linux 9 (no systemd in the container; dry-run only prints)
-        run: bash t3-cloud-setup.sh --dry-run --agents claude,codex
+      - name: Dry run on Rocky Linux 9 as a normal user (no systemd in the container; dry-run only prints)
+        run: |
+          useradd -m aidev
+          cp t3-cloud-setup.sh /tmp/t3-cloud-setup.sh && chmod 644 /tmp/t3-cloud-setup.sh
+          cd /tmp
+          runuser -u aidev -- bash /tmp/t3-cloud-setup.sh --dry-run --agents claude,codex
 
-  # Real install on the runner. Needs the runner's systemd to start a user manager for the
-  # new user. Not required for merging (see CONTRIBUTING.md): a failure here can be the
-  # runner or a network issue rather than the PR.
+  # Real install on the runner, following the README: an admin creates the AI user and
+  # enables linger, then the script runs as that user without sudo. Needs the runner's
+  # systemd to start a user manager. Not required for merging (see CONTRIBUTING.md): a
+  # failure here can be the runner or a network issue rather than the PR.
   install:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -74,37 +88,48 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install
-        run: sudo bash t3-cloud-setup.sh --user aidev --no-copy-keys
-      - name: Assertions
+      - name: Admin steps (create the AI user, enable linger)
         run: |
-          # Commands run as aidev must start in a directory aidev can enter: T3 resolves
-          # its config from the working directory and fails on the runner's checkout.
-          cd /tmp
-          uid=$(id -u aidev)
-          as_ai() { sudo -u aidev env "XDG_RUNTIME_DIR=/run/user/$uid" "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus" sh -lc "$1"; }
-          sudo -l -U aidev | tee sudo.txt
-          grep -Eqi 'not allowed|may not run' sudo.txt
-          as_ai 'command -v t3'
-          as_ai 't3 service status' | tee status.txt
-          grep -qi 'memory protection: *on' status.txt
-      - name: Second run (idempotent)
-        run: sudo bash t3-cloud-setup.sh --user aidev --no-copy-keys
-      - name: Assertions after second run
-        run: |
-          cd /tmp
-          uid=$(id -u aidev)
-          sudo -u aidev env "XDG_RUNTIME_DIR=/run/user/$uid" sh -lc 't3 service status' | tee status2.txt
-          grep -qi 'memory protection: *on' status2.txt
-      - name: Uninstall as the AI user (service gone, nothing listening)
-        run: |
-          uid=$(id -u aidev)
+          sudo useradd -m -s /bin/bash aidev
+          sudo loginctl enable-linger aidev
           # aidev cannot read the runner's checkout, so hand it a copy.
           cp t3-cloud-setup.sh /tmp/t3-cloud-setup.sh && chmod 644 /tmp/t3-cloud-setup.sh
+          uid=$(id -u aidev)
+          # /run/user/<uid> is mode 700: the runner user needs sudo to look inside.
+          for _ in $(seq 1 30); do sudo test -S "/run/user/$uid/bus" && break; sleep 1; done
+          sudo ls -l "/run/user/$uid/bus"
+      - name: Install as aidev
+        run: |
+          uid=$(id -u aidev)
+          cd /tmp   # T3 resolves its config from the working directory; the checkout is not readable
+          sudo -iu aidev env "XDG_RUNTIME_DIR=/run/user/$uid" "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus" \
+            bash /tmp/t3-cloud-setup.sh
+      - name: Assertions
+        run: |
           cd /tmp
-          sudo -u aidev env "XDG_RUNTIME_DIR=/run/user/$uid" "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus" "HOME=/home/aidev" \
+          uid=$(id -u aidev)
+          as_ai() { sudo -iu aidev env "XDG_RUNTIME_DIR=/run/user/$uid" "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus" "$@"; }
+          sudo -l -U aidev | tee sudo.txt
+          grep -Eqi 'not allowed|may not run' sudo.txt
+          if as_ai sudo -n true; then echo "aidev has sudo" >&2; exit 1; fi
+          as_ai sh -lc 'command -v t3'
+          as_ai systemctl --user is-active t3code | tee active.txt
+          grep -qx active active.txt
+          as_ai sh -lc 't3 service status'
+      - name: Second run (idempotent)
+        run: |
+          cd /tmp
+          uid=$(id -u aidev)
+          sudo -iu aidev env "XDG_RUNTIME_DIR=/run/user/$uid" "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus" \
+            bash /tmp/t3-cloud-setup.sh
+          sudo -iu aidev env "XDG_RUNTIME_DIR=/run/user/$uid" systemctl --user is-active t3code | grep -qx active
+      - name: Uninstall as the AI user (service gone, nothing listening)
+        run: |
+          cd /tmp
+          uid=$(id -u aidev)
+          sudo -iu aidev env "XDG_RUNTIME_DIR=/run/user/$uid" "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus" \
             bash /tmp/t3-cloud-setup.sh --uninstall
-          state=$(sudo -u aidev env "XDG_RUNTIME_DIR=/run/user/$uid" systemctl --user is-active t3code || true)
+          state=$(sudo -iu aidev env "XDG_RUNTIME_DIR=/run/user/$uid" systemctl --user is-active t3code || true)
           echo "t3code: $state"
           if [ "$state" = active ]; then echo "service still active" >&2; exit 1; fi
           if ss -ltn | grep -E ':(3773|3774)[[:space:]]'; then echo "T3 port still listening" >&2; exit 1; fi

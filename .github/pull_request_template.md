@@ -8,7 +8,7 @@
 
 ## dry-run 输出
 
-<!-- 贴改动涉及的 `sudo bash t3-cloud-setup.sh --dry-run ...` 输出（去掉真实主机名、IP、用户名） -->
+<!-- 贴改动涉及的 `bash t3-cloud-setup.sh --dry-run ...`（以普通用户运行，不要 sudo） 输出（去掉真实主机名、IP、用户名） -->
 
 ```text
 

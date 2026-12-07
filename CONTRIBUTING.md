@@ -11,12 +11,12 @@
 ```bash
 bash -n t3-cloud-setup.sh                       # 语法
 shellcheck t3-cloud-setup.sh .github/scripts/*.sh   # 静态检查，要求干净
-bash .github/scripts/check-readme-options.sh    # README 的选项表和 --help 一致
-bash t3-cloud-setup.sh --dry-run                # 看计划
+bash .github/scripts/check-readme-options.sh    # README.md 和 README.zh-CN.md 的选项表都和 --help 一致
+bash t3-cloud-setup.sh --dry-run                # 看计划（以普通用户运行，不要 sudo；以 root 运行会被拒绝）
 bash t3-cloud-setup.sh --dry-run --agents claude,codex
 ```
 
-改了某个选项或某家 agent 的安装命令，就跑对应的 `--dry-run` 组合，并同步更新 `--help` 和 README 的表。安装命令必须来自该工具的官方文档，PR 里写出处。
+改了某个选项或某家 agent 的安装命令，就跑对应的 `--dry-run` 组合，并同步更新 `--help` 和两份 README（`README.md` 英文、`README.zh-CN.md` 中文，内容一一对应）的表。安装命令必须来自该工具的官方文档，PR 里写出处。
 
 ## PR 要求
 
@@ -32,12 +32,12 @@ PR 描述（模板里有三栏）必须写明：
 
 | job | 做什么 | 必须通过 |
 |---|---|---|
-| `lint` | `bash -n`、shellcheck、README 选项和 `--help` 一致 | 是 |
-| `dry-run` | 在 Ubuntu 上以 sudo 跑多组 `--dry-run`，`--agents bogus` 必须失败 | 是 |
-| `dry-run-rocky` | 在 `rockylinux:9` 容器里跑 `--dry-run` | 是 |
-| `install` | 在 GitHub 的 Ubuntu runner 上真装一遍：确认 AI 用户没有 sudo、`t3` 找得到、`Memory protection: on`、再跑一遍不出错，最后以 AI 用户身份跑 `--uninstall`，确认服务不在了、端口没在监听 | 否 |
+| `lint` | `bash -n`、shellcheck、两份 README 的选项和 `--help` 一致 | 是 |
+| `dry-run` | 在 Ubuntu 上以普通用户跑多组 `--dry-run`（含 `--uninstall --dry-run`）；`--agents bogus` 和以 sudo（root）运行都必须失败 | 是 |
+| `dry-run-rocky` | 在 `rockylinux:9` 容器里建一个普通用户，以它跑 `--dry-run` | 是 |
+| `install` | 在 GitHub 的 Ubuntu runner 上用 sudo 建 `aidev` 并开 linger，把脚本拷到 `/tmp`，以 `aidev` 身份（带 `XDG_RUNTIME_DIR` 和 DBUS 地址）真装一遍：确认 `aidev` 没有 sudo、`t3` 找得到、服务在跑、再跑一遍不出错，最后 `--uninstall`，确认服务不在了、端口没在监听 | 否 |
 
-`install` 目前在 GitHub 的 Ubuntu 26.04 runner 上能跑通，但它依赖 runner 上的 systemd 用户服务和外网，失败不一定是你的 PR 的问题。它标了 `continue-on-error`，所以失败时检查整体仍显示通过，请点开 job 看日志。
+`install` 依赖 runner 上的 systemd 用户服务和外网，这个任务还没有通过过，所以 CI 目前没有验证真实安装；失败不一定是你的 PR 的问题。它标了 `continue-on-error`，所以失败时检查整体仍显示通过，请点开 job 看日志。
 
 ## 安全
 

@@ -2,8 +2,10 @@
 # t3-cloud-setup.sh - set up T3 Code as a private cloud dev environment:
 # a dedicated, non-sudo AI user running T3 as a persistent systemd user service.
 #
-# Usage: sudo bash t3-cloud-setup.sh [options]     (see --help)
-# Undo (run as the AI user, no sudo): sudo -iu NAME bash -s -- --uninstall < t3-cloud-setup.sh
+# Run it AS the AI user, never as root and never with sudo. An administrator creates the
+# user first (README: "Quick start"), then: sudo -iu NAME, and:
+#   bash t3-cloud-setup.sh [options]     (see --help; try --dry-run first)
+# Undo (as the AI user, no sudo): sudo -iu NAME bash -s -- --uninstall < t3-cloud-setup.sh
 # Project, issues, docs: https://github.com/aoe-lab/t3-cloud-setup
 #
 # Memory-protection drop-ins mirror T3 Code 0.1.14
@@ -11,14 +13,11 @@
 set -euo pipefail
 
 # ---------------------------------------------------------------- defaults
-AI_USER="aidev"
 AGENTS=()
 LAN=0
 CONNECT=0
 PROTECT=1
 PROTECT_SSHD=1
-COPY_KEYS=1
-KEYS_FROM="${SUDO_USER:-}"
 DRY_RUN=0
 PORT=""
 COLOR=auto             # auto | always | never
@@ -30,11 +29,16 @@ NODE_MAJOR=26          # Node.js LTS line to fetch when a needed agent requires 
 NODE_READY=0
 KNOWN_AGENTS="claude codex pi antigravity grok opencode kiro muse fx"
 
-AI_UID="<uid>"
-AI_HOME=""
+# The AI user is whoever runs the script.
+AI_USER=$(id -un)
+AI_UID=$(id -u)
+AI_HOME=${HOME:-}
 REMOTE_UNITS=()
 SUMMARY_MEMORY="not checked"
 SUMMARY_SUDO="not checked"
+LINGER_OK=0            # 1 once linger is confirmed
+SYSTEM_PROTECT=none    # none (--no-protect) | pending (admin must run the block) | finished
+SSH_KEYS=missing       # ok | missing
 AGENTS_OK=()
 AGENTS_FAILED=()
 SUMMARY_ACCESS="local only (use SSH from your Mac)"
@@ -89,13 +93,14 @@ vcmd() { printf '%s+ %s%s\n' "$E_CYAN" "$*" "$E_RESET" >&2; }
 plan() { printf '%s    %s%s\n' "$O_DIM" "$*" "$O_RESET"; }
 
 usage() {
-  cat <<'EOF'
-Usage: sudo bash t3-cloud-setup.sh [options]
+  cat <<'EOT'
+Usage: bash t3-cloud-setup.sh [options]
 
-Sets up T3 Code as a persistent service under a dedicated AI user without sudo.
+Run as the AI user (a normal user with no sudo that an administrator created first),
+never as root and never with sudo. See the README "Quick start".
+Sets up T3 Code as a persistent systemd user service for that user.
 
 Options:
-  --user NAME                  AI user name (default: aidev)
   --agents LIST                Install AI coding agents for the AI user (login is never done).
                                LIST is comma-separated, or "none" (default: none). Names are the
                                T3 Code providers: claude, codex, pi, antigravity (agy), grok,
@@ -103,11 +108,8 @@ Options:
   --claude                     Same as --agents claude
   --lan                        Run "t3 up --lan" (LAN/tailnet access, pairing code is the only lock)
   --connect                    Run "t3 up --connect" interactively (T3 Connect; needs a tty)
-  --no-protect                 Skip memory protection
+  --no-protect                 Skip memory protection (neither the user part nor the admin commands)
   --no-protect-sshd            Protect the AI user's services only, not sshd/tailscaled
-  --authorized-keys-from USER  Copy USER's ~/.ssh/authorized_keys to the AI user
-                               (default: $SUDO_USER)
-  --no-copy-keys               Do not copy SSH keys
   --port N                     Port for this T3 service (default: T3's own, 3773). Use another
                                port when a second T3 user runs on the same machine
   --uninstall, --undo          Run as the AI user, without sudo:
@@ -121,12 +123,15 @@ Options:
   --color=always               Colors even when output is not a terminal (CI logs)
   --help, -h                   Show this help
 
+The script refuses to run as root, and refuses a user that can use sudo.
+It needs lingering for the user (admin: sudo loginctl enable-linger NAME) and prints
+the admin commands it cannot run itself (system memory protection, SSH keys).
 Default access is local only: connect from your Mac over SSH.
-Try "sudo bash t3-cloud-setup.sh --dry-run" first: it prints the plan and changes nothing.
+Try "bash t3-cloud-setup.sh --dry-run" first: it prints the plan and changes nothing.
 
 Project and docs: https://github.com/aoe-lab/t3-cloud-setup
 Issues:           https://github.com/aoe-lab/t3-cloud-setup/issues
-EOF
+EOT
 }
 
 # ---------------------------------------------------------------- arguments
@@ -151,10 +156,8 @@ need_value() { [ "$2" -ge 2 ] || die "Option $1 needs a value"; }
 parse_args() {
   while [ $# -gt 0 ]; do
     case "$1" in
-      --user)                 INSTALL_ONLY+=("--user"); need_value "$1" $#; AI_USER=$2; shift 2 ;;
-      --user=*)               INSTALL_ONLY+=("--user"); AI_USER=${1#*=}; shift ;;
-      --authorized-keys-from) INSTALL_ONLY+=("--authorized-keys-from"); need_value "$1" $#; KEYS_FROM=$2; shift 2 ;;
-      --authorized-keys-from=*) INSTALL_ONLY+=("--authorized-keys-from"); KEYS_FROM=${1#*=}; shift ;;
+      --user|--user=*|--authorized-keys-from|--authorized-keys-from=*|--no-copy-keys)
+        die "$1 was removed: run the script as the AI user itself (see the README Quick start)" ;;
       --agents)               INSTALL_ONLY+=("--agents"); need_value "$1" $#; add_agents "$2"; shift 2 ;;
       --agents=*)             INSTALL_ONLY+=("--agents"); add_agents "${1#*=}"; shift ;;
       --claude)               INSTALL_ONLY+=("--claude"); add_agents claude; shift ;;
@@ -162,7 +165,6 @@ parse_args() {
       --connect)              INSTALL_ONLY+=("--connect"); CONNECT=1; shift ;;
       --no-protect)           INSTALL_ONLY+=("--no-protect"); PROTECT=0; shift ;;
       --no-protect-sshd)      INSTALL_ONLY+=("--no-protect-sshd"); PROTECT_SSHD=0; shift ;;
-      --no-copy-keys)         INSTALL_ONLY+=("--no-copy-keys"); COPY_KEYS=0; shift ;;
       --port)                 INSTALL_ONLY+=("--port"); need_value "$1" $#; PORT=$2; shift 2 ;;
       --port=*)               INSTALL_ONLY+=("--port"); PORT=${1#*=}; shift ;;
       --dry-run)              DRY_RUN=1; shift ;;
@@ -175,10 +177,8 @@ parse_args() {
       *)                      usage >&2; die "Unknown option: $1" ;;
     esac
   done
-  [[ $AI_USER =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "Invalid user name: $AI_USER"
   [ "$QUIET" = 0 ] || [ "$VERBOSE" = 0 ] || die "--quiet and --verbose cannot be used together"
   init_colors
-  [ "$AI_USER" != root ] || die "Refusing to use root as the AI user"
   if [ "$UNINSTALL" = 1 ] && [ ${#INSTALL_ONLY[@]} -gt 0 ]; then
     die "Install-only options cannot be combined with --uninstall: ${INSTALL_ONLY[*]}"
   fi
@@ -187,21 +187,25 @@ parse_args() {
 }
 
 # ---------------------------------------------------------------- helpers
-# Run a root command, or just print it in dry-run mode.
+# Run a command, or just print it in dry-run mode.
 run() {
   if [ "$DRY_RUN" = 1 ]; then cmd_echo "$*"; elif [ "$VERBOSE" = 1 ]; then vcmd "$*"; fi
   if [ "$DRY_RUN" != 1 ]; then "$@"; fi
 }
 
-# Run a shell snippet as the AI user with a working systemd user session.
-as_user() {
-  if [ "$DRY_RUN" = 1 ]; then cmd_echo "[as $AI_USER] $1"; elif [ "$VERBOSE" = 1 ]; then vcmd "[as $AI_USER] $1"; fi
+# True when this is a dry run on a machine that cannot answer the Linux/systemd checks.
+dry_off_linux() { [ "$DRY_RUN" = 1 ] && [ "$(uname -s)" != Linux ]; }
+
+# A failed safety check: stop, or only warn in a dry run (so the plan still prints).
+soft_die() {
+  if [ "$DRY_RUN" = 1 ]; then warn "$* (a real run would stop here)"; else die "$*"; fi
+}
+
+# Run a shell snippet from $HOME (~/.local/bin is on PATH, see main).
+run_sh() {
+  if [ "$DRY_RUN" = 1 ]; then cmd_echo "$1"; elif [ "$VERBOSE" = 1 ]; then vcmd "$1"; fi
   if [ "$DRY_RUN" = 1 ]; then return 0; fi
-  local cmd=(runuser -u "$AI_USER" -- env
-    "XDG_RUNTIME_DIR=/run/user/$AI_UID"
-    "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$AI_UID/bus"
-    "HOME=$AI_HOME" "USER=$AI_USER" "LOGNAME=$AI_USER"
-    bash -lc "cd \"\$HOME\" && export PATH=\"\$HOME/.local/bin:\$PATH\" && $1")
+  local cmd=(bash -c "cd \"\$HOME\" && $1")
   if [ "${DETACH:-0}" = 1 ] && command -v setsid >/dev/null 2>&1; then
     run_detached "${cmd[@]}"
   else
@@ -236,21 +240,22 @@ stop_detached() {
   die "Stopped by user"
 }
 
-# as_user for third-party installers: never interactive. No controlling terminal (setsid, so
+
+# run_sh for third-party installers: never interactive. No controlling terminal (setsid, so
 # scripts cannot open /dev/tty to ask "Start X now?"), stdin from /dev/null, and the
 # installers' own switches: CODEX_NON_INTERACTIVE (openai/codex install.sh --help), CI=1.
-as_user_batch() {
-  DETACH=1 as_user "export CODEX_NON_INTERACTIVE=1 CI=1; $1" </dev/null
+run_batch() {
+  DETACH=1 run_sh "export CODEX_NON_INTERACTIVE=1 CI=1; $1" </dev/null
 }
 
-# as_user, but never fails the script; prints output (used for read-only checks).
-as_user_try() { as_user "$1" || true; }
+# run_sh, but never fails the script; prints output (used for read-only checks).
+run_try() { run_sh "$1" || true; }
 
 # shellcheck disable=SC2001  # per-line prefix, not a plain substitution
 show_content() { sed "s/^/${O_DIM}    | /;s/\$/${O_RESET}/" <<<"$1"; }
 
-# write_root_file PATH CONTENT: write a root-owned file (mode 644).
-write_root_file() {
+# write_user_file PATH CONTENT: write a file in the AI user's own home.
+write_user_file() {
   local path=$1 content=$2
   if [ "$DRY_RUN" = 1 ]; then
     cmd_echo "write $path"; show_content "$content"; return 0
@@ -258,18 +263,6 @@ write_root_file() {
   if [ "$VERBOSE" = 1 ]; then vcmd "write $path"; fi
   mkdir -p "$(dirname "$path")"
   printf '%s\n' "$content" >"$path"
-  chmod 644 "$path"
-}
-
-# write_user_file PATH CONTENT: write a file owned by the AI user.
-write_user_file() {
-  local path=$1 content=$2 q
-  if [ "$DRY_RUN" = 1 ]; then
-    cmd_echo "write $path (owner $AI_USER)"; show_content "$content"; return 0
-  fi
-  if [ "$VERBOSE" = 1 ]; then vcmd "write $path (owner $AI_USER)"; fi
-  q=$(printf '%q' "$path")
-  printf '%s\n' "$content" | as_user "mkdir -p \"\$(dirname $q)\" && cat >$q"
 }
 
 # ---------------------------------------------------------------- step 1
@@ -281,9 +274,9 @@ step_preflight() {
     warn "Not Linux ($os): printing the plan only"
   fi
   if [ "$DRY_RUN" != 1 ]; then
-    [ "$EUID" -eq 0 ] || die "Run as root: sudo bash $0"
+    { [ -n "$AI_HOME" ] && [ -d "$AI_HOME" ]; } || die "Home directory not found (HOME=$AI_HOME)"
     [ -d /run/systemd/system ] || die "systemd is required (not running as PID 1)"
-    command -v runuser >/dev/null || die "runuser not found (util-linux)"
+    command -v systemctl >/dev/null || die "systemctl not found"
     command -v curl >/dev/null || die "curl not found"
     command -v tar >/dev/null || die "tar not found"
     command -v sha256sum >/dev/null || command -v shasum >/dev/null \
@@ -299,63 +292,78 @@ step_preflight() {
 # ---------------------------------------------------------------- step 2
 user_in_privileged_group() {
   local g
-  for g in $(id -nG "$AI_USER"); do
+  for g in $(id -nG); do
     case "$g" in sudo|wheel|admin) printf '%s' "$g"; return 0 ;; esac
   done
   return 1
 }
 
-step_user() {
-  log "Step 2: AI user '$AI_USER'"
-  if id "$AI_USER" >/dev/null 2>&1; then
-    info "User exists, reusing"
-    local g
-    if g=$(user_in_privileged_group); then
-      die "User '$AI_USER' is in the '$g' group. Remove it yourself (gpasswd -d $AI_USER $g) or pick another --user"
-    fi
-    AI_UID=$(id -u "$AI_USER")
-    AI_HOME=$(getent passwd "$AI_USER" | cut -d: -f6)
-  else
-    run useradd -m -s /bin/bash "$AI_USER"
-    if [ "$DRY_RUN" = 1 ]; then
-      AI_HOME="/home/$AI_USER"
-    else
-      AI_UID=$(id -u "$AI_USER")
-      AI_HOME=$(getent passwd "$AI_USER" | cut -d: -f6)
+# The AI user must not be able to use sudo. There is deliberately no switch to skip this.
+step_account() {
+  log "Step 2: account checks for '$AI_USER'"
+  info "Running as $AI_USER (uid $AI_UID), home $AI_HOME"
+  if dry_off_linux; then
+    info "(would check: not in sudo/wheel/admin, and 'sudo -n true' fails)"
+    SUMMARY_SUDO="not checked (dry run)"
+    return 0
+  fi
+  local g
+  if g=$(user_in_privileged_group); then
+    SUMMARY_SUDO="YES (group $g)"
+    soft_die "User '$AI_USER' is in the '$g' group, which gives sudo. Create a separate user for the AI that has no sudo (README Quick start), then run this script as that user."
+    return 0
+  fi
+  if command -v sudo >/dev/null 2>&1; then
+    if sudo -n true >/dev/null 2>&1 </dev/null || sudo -n -l >/dev/null 2>&1 </dev/null; then
+      SUMMARY_SUDO="YES (sudo -n works)"
+      soft_die "'sudo -n' succeeds for '$AI_USER': it has a sudo rule without a password. Create a separate user for the AI that has no sudo (README Quick start), then run this script as that user."
+      return 0
     fi
   fi
-  [ "$AI_UID" != 0 ] || die "User '$AI_USER' has uid 0; refusing"
-  if command -v sudo >/dev/null 2>&1 && [ "$DRY_RUN" != 1 ]; then
-    local sudo_out line
-    sudo_out=$(sudo -l -U "$AI_USER" 2>&1 || true)
-    info "sudo -l -U $AI_USER:"
-    while IFS= read -r line; do info "  $line"; done <<<"$sudo_out"
-    if grep -Eqi 'not allowed|may not run' <<<"$sudo_out"; then
-      ok "$AI_USER cannot use sudo"
-      SUMMARY_SUDO="none"
-    else
-      warn "Could not confirm that $AI_USER has no sudo. Check: sudo -l -U $AI_USER"
-      SUMMARY_SUDO="NOT confirmed"
-    fi
-  else
-    info "Check later: sudo -l -U $AI_USER (must say the user may not run sudo)"
-  fi
+  ok "$AI_USER is in no sudo/wheel/admin group, and 'sudo -n true' and 'sudo -n -l' fail"
+  SUMMARY_SUDO="none found"   # a sudoers rule that asks for a password cannot be seen from here
+  # These groups are not sudo, but each one is equal to root on most systems. Warn only.
+  for g in $(id -nG); do
+    case "$g" in docker|lxd|libvirt|disk)
+      warn "'$AI_USER' is in the '$g' group, which is equal to root access on most systems. Remove it from that group unless you really need it" ;;
+    esac
+  done
 }
 
 # ---------------------------------------------------------------- step 3
+linger_enabled() {
+  local v
+  v=$(loginctl show-user "$AI_USER" -p Linger --value 2>/dev/null || true)
+  [ "$v" = yes ] && return 0
+  [ -e "/var/lib/systemd/linger/$AI_USER" ]
+}
+
 step_session() {
   log "Step 3: lingering and systemd user manager"
-  run loginctl enable-linger "$AI_USER"
-  run systemctl start "user@${AI_UID}.service"
-  if [ "$DRY_RUN" = 1 ]; then
-    info "(would wait up to 30s for /run/user/$AI_UID/bus)"
+  if dry_off_linux; then
+    info "(would check: loginctl show-user $AI_USER -p Linger is yes)"
+    info "(would set XDG_RUNTIME_DIR=/run/user/$AI_UID and DBUS_SESSION_BUS_ADDRESS, and check 'systemctl --user')"
     return 0
   fi
-  for _ in $(seq 1 30); do
-    [ -S "/run/user/$AI_UID/bus" ] && return 0
-    sleep 1
+  if linger_enabled; then
+    LINGER_OK=1
+    ok "Linger is enabled for $AI_USER"
+  else
+    soft_die "Linger is not enabled for $AI_USER, so its services would stop when the last login ends. An administrator must run: sudo loginctl enable-linger $AI_USER"
+  fi
+  # sudo -iu does not set these; systemctl --user needs them.
+  export XDG_RUNTIME_DIR="/run/user/$AI_UID"
+  export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+  local i
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    [ -S "$XDG_RUNTIME_DIR/bus" ] && break
+    [ "$DRY_RUN" = 1 ] || [ "$LINGER_OK" = 0 ] || sleep 1
   done
-  die "/run/user/$AI_UID/bus did not appear. On Debian/Ubuntu try: apt install dbus-user-session"
+  if [ -S "$XDG_RUNTIME_DIR/bus" ] && systemctl --user show-environment >/dev/null 2>&1; then
+    ok "systemctl --user works (bus: $XDG_RUNTIME_DIR/bus)"
+  else
+    soft_die "Cannot reach your systemd user manager (bus $XDG_RUNTIME_DIR/bus). Usual causes: linger is not enabled; the user manager has not started (admin: sudo systemctl start user@${AI_UID}.service); on Debian/Ubuntu the package dbus-user-session is missing."
+  fi
 }
 
 # ---------------------------------------------------------------- step 4
@@ -364,7 +372,7 @@ add_path_line() {
   q=$(printf '%q' "$file")
   # Not expanded here on purpose: the line is evaluated by the user's shell.
   # shellcheck disable=SC2016
-  as_user "touch $q && grep -qF '$PATH_MARKER' $q || printf '%s\n' '$PATH_MARKER' 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> $q"
+  run_sh "touch $q && grep -qF '$PATH_MARKER' $q || printf '%s\n' '$PATH_MARKER' 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> $q"
 }
 
 step_path() {
@@ -376,13 +384,13 @@ step_path() {
 # ---------------------------------------------------------------- step 5
 step_t3() {
   log "Step 5: install T3 Code CLI and background service"
-  as_user 'curl -fsSL https://t3.codes/install.sh | sh'
+  run_sh 'curl -fsSL https://t3.codes/install.sh | sh'
   if [ -n "$PORT" ]; then
     # T3 reads KEY=VALUE lines from ~/.t3/service.env (https://t3.codes/docs/background-service).
-    as_user "mkdir -p ~/.t3 && touch ~/.t3/service.env && chmod 600 ~/.t3/service.env && sed -i '/^T3CODE_PORT=/d' ~/.t3/service.env && printf 'T3CODE_PORT=%s\\n' '$PORT' >> ~/.t3/service.env"
+    run_sh "mkdir -p ~/.t3 && touch ~/.t3/service.env && chmod 600 ~/.t3/service.env && sed -i '/^T3CODE_PORT=/d' ~/.t3/service.env && printf 'T3CODE_PORT=%s\\n' '$PORT' >> ~/.t3/service.env"
   fi
-  as_user 't3 service install'
-  as_user_try 't3 service status'
+  run_sh 't3 service install'
+  run_try 't3 service status'
 }
 
 # ---------------------------------------------------------------- step 6
@@ -469,36 +477,36 @@ EOF
 step_node() {
   log "Step 6a: Node.js and npm prefix (needed by: $(node_agents))"
   if [ "$DRY_RUN" = 1 ]; then
-    cmd_echo "[as $AI_USER] reuse Node.js >= 22.19 + npm if present; otherwise:"
+    cmd_echo "reuse Node.js >= 22.19 + npm if present; otherwise:"
     plan "download https://nodejs.org/dist/latest-v${NODE_MAJOR}.x/SHASUMS256.txt and node-v*-linux-<x64|arm64>.tar.xz"
     plan "verify with sha256sum -c, unpack into ~/.local (--strip-components=1)"
-    as_user 'npm config set prefix ~/.local'
+    run_sh 'npm config set prefix ~/.local'
     return 0
   fi
-  node_setup_script | as_user 'bash -s'
+  node_setup_script | run_sh 'bash -s'
 }
 
 install_agent() {
   case "$1" in
     # https://code.claude.com/docs/en/setup (native install, Linux)
-    claude) as_user_batch 'curl -fsSL https://claude.ai/install.sh | bash' ;;
+    claude) run_batch 'curl -fsSL https://claude.ai/install.sh | bash' ;;
     # https://github.com/openai/codex README (installs to ~/.local/bin)
-    codex)  as_user_batch 'curl -fsSL https://chatgpt.com/codex/install.sh | sh' ;;
+    codex)  run_batch 'curl -fsSL https://chatgpt.com/codex/install.sh | sh' ;;
     # https://github.com/earendil-works/pi (packages/coding-agent README) and https://t3.codes/docs/providers-pi
-    pi)     as_user_batch 'npm install -g --ignore-scripts @earendil-works/pi-coding-agent' ;;
+    pi)     run_batch 'npm install -g --ignore-scripts @earendil-works/pi-coding-agent' ;;
     # https://antigravity.google/docs/getting-started (CLI tab; installs ~/.local/bin/agy)
-    antigravity) as_user_batch 'curl -fsSL https://antigravity.google/cli/install.sh | bash' ;;
+    antigravity) run_batch 'curl -fsSL https://antigravity.google/cli/install.sh | bash' ;;
     # https://github.com/xai-org/grok-build README (binary: grok)
-    grok)   as_user_batch 'curl -fsSL https://x.ai/cli/install.sh | bash' ;;
+    grok)   run_batch 'curl -fsSL https://x.ai/cli/install.sh | bash' ;;
     # https://opencode.ai/docs/ (npm route; the curl installer puts the binary in ~/.opencode/bin instead)
-    opencode) as_user_batch 'npm install -g @opencode/cli' ;;
+    opencode) run_batch 'npm install -g @opencode/cli' ;;
     # https://kiro.dev/docs/cli/installation/ (non-root install goes to ~/.local/bin);
     # --force: replace an existing install without asking (the script's own switch, see its --help)
-    kiro)   as_user_batch 'curl -fsSL https://cli.kiro.dev/install | bash -s -- --force' ;;
+    kiro)   run_batch 'curl -fsSL https://cli.kiro.dev/install | bash -s -- --force' ;;
     # https://dev.meta.ai/docs/muse-code
-    muse)   as_user_batch 'curl -fsSL https://dev.meta.ai/install.sh | bash' ;;
+    muse)   run_batch 'curl -fsSL https://dev.meta.ai/install.sh | bash' ;;
     # https://fx.sh/docs/getting-started/installation
-    fx)     as_user_batch 'curl -fsSL https://fx.sh/setup.sh | bash' ;;
+    fx)     run_batch 'curl -fsSL https://fx.sh/setup.sh | bash' ;;
   esac
 }
 
@@ -527,9 +535,9 @@ setup_one_agent() {
     return 0
   fi
   if [ "$DRY_RUN" = 1 ]; then
-    as_user "sh -lc 'command -v $c'   # self-check, WARN if missing"
+    run_sh "sh -lc 'command -v $c'   # self-check, WARN if missing"
     AGENTS_OK+=("$a")
-  elif as_user "sh -lc 'command -v $c'" >/dev/null 2>&1; then
+  elif run_sh "sh -lc 'command -v $c'" >/dev/null 2>&1; then
     ok "$c: found"
     AGENTS_OK+=("$a")
   else
@@ -552,7 +560,6 @@ step_agents() {
   for a in "${AGENTS[@]}"; do setup_one_agent "$a"; done
   if [ ${#AGENTS_FAILED[@]} -gt 0 ]; then warn "Agents that failed: ${AGENTS_FAILED[*]}"; fi
 }
-
 # ---------------------------------------------------------------- step 7
 # Loaded remote-access units by canonical name (alias such as sshd counts once).
 detect_remote_units() {
@@ -577,37 +584,49 @@ protect_manager_defaults() {
 $'[Manager]\nDefaultOOMScoreAdjust=200'
 }
 
-system_dropin() {  # system_dropin UNIT SECTION PROPERTY...
-  local unit=$1 section=$2; shift 2
-  local body="[$section]" p
-  for p in "$@"; do body+=$'\n'"$p"; done
-  write_root_file "$SYSTEM_UNIT_DIR/$unit.d/$PROTECT_FILE" "$body"
+# Units that get a root-owned drop-in (written by an administrator, not by this script).
+system_units() {
+  printf '%s\n' user.slice "user-${AI_UID}.slice" "user@${AI_UID}.service"
+  if [ ${#REMOTE_UNITS[@]} -gt 0 ]; then printf '%s\n' system.slice "${REMOTE_UNITS[@]}"; fi
 }
 
-# 7b: root-side drop-ins, reload, apply scores to running processes.
-protect_system() {
+system_protect_done() {
   local u
-  system_dropin user.slice Slice MemoryLow=2G
-  system_dropin "user-${AI_UID}.slice" Slice MemoryLow=2G
-  system_dropin "user@${AI_UID}.service" Service MemoryLow=2G OOMScoreAdjust=-900
+  while IFS= read -r u; do
+    [ -f "$SYSTEM_UNIT_DIR/$u.d/$PROTECT_FILE" ] || return 1
+  done < <(system_units)
+  return 0
+}
+
+# The admin block for the system part of memory protection (uid filled in).
+admin_protect_block() {
+  local u units=""
+  printf 'uid=%s\n' "$AI_UID"
+  printf "sudo env uid=\"\$uid\" bash -s <<'ADMIN_EOF'\n"
+  cat <<'ADMIN_EOF'
+set -e
+case "$uid" in ''|*[!0-9]*) echo "bad uid: '$uid'" >&2; exit 1 ;; esac
+w() { mkdir -p "/etc/systemd/system/$1.d"; printf '%s\n' "${@:2}" >"/etc/systemd/system/$1.d/90-t3code-protect.conf"; }
+w user.slice '[Slice]' MemoryLow=2G
+w "user-$uid.slice" '[Slice]' MemoryLow=2G
+w "user@$uid.service" '[Service]' MemoryLow=2G OOMScoreAdjust=-900
+ADMIN_EOF
   if [ ${#REMOTE_UNITS[@]} -gt 0 ]; then
-    system_dropin system.slice Slice MemoryLow=512M
+    printf "w system.slice '[Slice]' MemoryLow=512M\n"
     for u in "${REMOTE_UNITS[@]}"; do
-      system_dropin "$u" Service MemoryLow=256M OOMScoreAdjust=-900
+      printf "w %s '[Service]' MemoryLow=256M OOMScoreAdjust=-900\n" "$u"
+      units+=" $u"
     done
   fi
-  run systemctl daemon-reload
-  # OOMScoreAdjust applies at exec; give running main processes the score now.
-  for u in "user@${AI_UID}.service" ${REMOTE_UNITS[@]+"${REMOTE_UNITS[@]}"}; do
-    if [ "$DRY_RUN" = 1 ]; then
-      cmd_echo "write oom_score_adj of $u main PID from \"systemctl show -p OOMScoreAdjust\""
-      continue
-    fi
-    local pid; pid=$(systemctl show --property=MainPID --value "$u")
-    if [ "${pid:-0}" -gt 0 ]; then
-      systemctl show --property=OOMScoreAdjust --value "$u" >"/proc/$pid/oom_score_adj" || true
-    fi
-  done
+  printf 'systemctl daemon-reload\n'
+  # shellcheck disable=SC2016  # $uid is expanded by the administrator's shell
+  printf 'for u in "user@$uid.service"%s; do\n' "$units"
+  cat <<'ADMIN_EOF'
+  pid=$(systemctl show --property=MainPID --value "$u")
+  if [ "${pid:-0}" -gt 0 ]; then systemctl show --property=OOMScoreAdjust --value "$u" >"/proc/$pid/oom_score_adj" || true; fi
+done
+ADMIN_EOF
+  printf 'ADMIN_EOF\n'
 }
 
 # Mirror the user manager's systemd-oomd policy onto -.slice after a reload
@@ -631,21 +650,32 @@ EOF
 
 restore_oomd_watch() {
   if [ "$DRY_RUN" = 1 ]; then
-    cmd_echo "[as $AI_USER] sh -s   # restore systemd-oomd watch (best effort)"
+    cmd_echo "sh -s   # restore systemd-oomd watch (best effort)"
     return 0
   fi
-  restore_oomd_script | as_user 'sh -s' || true
+  restore_oomd_script | run_sh 'sh -s' || true
 }
 
-# 7c: user-side drop-ins, reload, restart T3.
+# 7b: user-side drop-ins, reload, restart T3.
 protect_user() {
   local d="$AI_HOME/.config/systemd/user"
   write_user_file "$d/app.slice.d/$PROTECT_FILE" $'[Slice]\nMemoryLow=1536M'
   write_user_file "$d/init.scope.d/$PROTECT_FILE" $'[Scope]\nMemoryLow=256M'
   write_user_file "$d/t3code.service.d/$PROTECT_FILE" $'[Service]\nOOMScoreAdjust=-900'
-  as_user 'systemctl --user daemon-reload'
+  run_sh 'systemctl --user daemon-reload'
   restore_oomd_watch
-  as_user 't3 service restart'
+  run_sh 't3 service restart'
+}
+
+# The drop-in only takes effect when T3 starts after the user manager got its own -900
+# (the admin block). A T3 started earlier keeps the old score until it is restarted.
+check_t3_oom() {
+  local pid adj
+  pid=$(systemctl --user show --property=MainPID --value t3code 2>/dev/null || true)
+  case "$pid" in ''|0|*[!0-9]*) return 0 ;; esac
+  adj=$(cat "/proc/$pid/oom_score_adj" 2>/dev/null || true)
+  if [ "$adj" = -900 ]; then ok "T3 process $pid: oom_score_adj -900"; return 0; fi
+  warn "T3 process $pid has oom_score_adj '${adj:-unknown}', expected -900. Restart it as $AI_USER: t3 service restart; then check: cat /proc/\$(systemctl --user show -p MainPID --value t3code)/oom_score_adj"
 }
 
 step_protect() {
@@ -655,19 +685,26 @@ step_protect() {
   fi
   detect_remote_units
   info "Protected remote-access units: ${REMOTE_UNITS[*]:-none}"
+  info "User part: written by this script. System part (root-owned drop-ins): an administrator runs the commands printed in the summary"
   protect_manager_defaults
-  protect_system
   protect_user
-  # 7d: verify
+  SYSTEM_PROTECT=pending
+  if system_protect_done; then SYSTEM_PROTECT=finished; fi
+  # 7c: verify
   if [ "$DRY_RUN" = 1 ]; then
-    as_user "t3 service status   # expect: Memory protection: on"
-    SUMMARY_MEMORY="would be enabled"
+    run_sh "t3 service status   # expect: Memory protection: on once the system part is in place"
+    SUMMARY_MEMORY="would be enabled: user part written, system part $SYSTEM_PROTECT"
+    return 0
+  fi
+  if [ "$SYSTEM_PROTECT" = pending ]; then
+    SUMMARY_MEMORY="user part written; system part waits for an administrator"
+    warn "System part of memory protection is not in place yet: ask an administrator to run the commands in the summary"
     return 0
   fi
   # Right after the restart the service may still be starting: retry for ~20s.
   local out="" i
   for i in $(seq 1 10); do
-    out=$(as_user 't3 service status' 2>&1 || true)
+    out=$(run_sh 't3 service status' 2>&1 || true)
     grep -qi 'memory protection: *on' <<<"$out" && break
     [ "$i" -eq 10 ] || sleep 2
   done
@@ -676,65 +713,45 @@ step_protect() {
     SUMMARY_MEMORY="on"
   else
     SUMMARY_MEMORY="NOT confirmed"
-    warn "'t3 service status' does not show 'Memory protection: on'. Check with: sudo -iu $AI_USER t3 service status"
+    warn "'t3 service status' does not show 'Memory protection: on'. Check with: t3 service status"
   fi
+  check_t3_oom
 }
 
 # ---------------------------------------------------------------- step 8
-copy_authorized_keys() {
-  local src_home src dst="$AI_HOME/.ssh/authorized_keys"
-  if [ -z "$KEYS_FROM" ]; then
-    warn "No source user for SSH keys (not run through sudo). Use --authorized-keys-from USER or add keys yourself"
-    return 0
-  fi
-  if [ "$DRY_RUN" = 1 ]; then
-    cmd_echo "append keys from ~$KEYS_FROM/.ssh/authorized_keys to $dst (skip duplicates; 700/600; owner $AI_USER)"
-    return 0
-  fi
-  src_home=$(getent passwd "$KEYS_FROM" | cut -d: -f6) || true
-  [ -n "$src_home" ] || die "User '$KEYS_FROM' not found (--authorized-keys-from)"
-  src="$src_home/.ssh/authorized_keys"
-  if [ ! -s "$src" ]; then warn "$src is missing or empty; no keys copied"; return 0; fi
-  install -d -m 700 -o "$AI_USER" -g "$AI_USER" "$AI_HOME/.ssh"
-  touch "$dst"
-  local line n=0
-  while IFS= read -r line || [ -n "$line" ]; do
-    [ -n "$line" ] || continue
-    if ! grep -qxF -- "$line" "$dst"; then printf '%s\n' "$line" >>"$dst"; n=$((n + 1)); fi
-  done <"$src"
-  chown "$AI_USER:$(id -gn "$AI_USER")" "$dst"
-  chmod 600 "$dst"
-  # SELinux (RHEL/Rocky): files written by root need the ssh_home_t label or sshd ignores them.
-  if command -v restorecon >/dev/null 2>&1; then restorecon -R "$AI_HOME/.ssh" || warn "restorecon failed on $AI_HOME/.ssh"; fi
-  info "Added $n new key line(s) from $KEYS_FROM"
-}
-
 # Print the Allow* line to add when sshd restricts logins and excludes the AI user.
 check_sshd_allow() {
-  [ "$DRY_RUN" != 1 ] || { info "(would check sshd AllowUsers/AllowGroups)"; return 0; }
-  local cfg
-  if command -v sshd >/dev/null 2>&1 || [ -x /usr/sbin/sshd ]; then
-    cfg=$("$(command -v sshd || echo /usr/sbin/sshd)" -T 2>/dev/null || true)
-  else
-    cfg=$(cat /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null | tr '[:upper:]' '[:lower:]' || true)
+  local cfg="" users groups f unreadable=""
+  [ -e /etc/ssh/sshd_config ] || return 0   # no sshd installed: nothing to check
+  # Read what this user can read; name every file it cannot, instead of skipping it silently.
+  for f in /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf; do
+    [ -e "$f" ] || continue
+    if [ -r "$f" ]; then cfg+=$(tr '[:upper:]' '[:lower:]' <"$f")$'\n'; else unreadable+=" $f"; fi
+  done
+  if [ -n "$unreadable" ]; then
+    warn "Cannot read$unreadable, so sshd AllowUsers/AllowGroups were not fully checked. An administrator can check with: sudo sshd -T | grep -i '^allow'"
   fi
-  local users groups
   users=$(grep -i '^allowusers ' <<<"$cfg" | head -n1 || true)
   groups=$(grep -i '^allowgroups ' <<<"$cfg" | head -n1 || true)
   if [ -n "$users" ] && ! grep -qw -- "$AI_USER" <<<"$users"; then
-    warn "sshd has AllowUsers without '$AI_USER'. Add this line to sshd_config and reload sshd:"
+    warn "sshd has AllowUsers without '$AI_USER'. An administrator should add this line to sshd_config and reload sshd:"
     info "AllowUsers ${users#* } $AI_USER"
   fi
   if [ -n "$groups" ]; then
     local g ok=0
-    for g in $(id -nG "$AI_USER"); do grep -qw -- "$g" <<<"$groups" && ok=1; done
-    [ "$ok" = 1 ] || warn "sshd has AllowGroups and '$AI_USER' is in none of them. Add one of its groups, or: $groups -> add a group of $AI_USER"
+    for g in $(id -nG); do grep -qw -- "$g" <<<"$groups" && ok=1; done
+    [ "$ok" = 1 ] || warn "sshd has AllowGroups and '$AI_USER' is in none of them. An administrator should add one of its groups: $groups"
   fi
 }
 
 step_ssh() {
   log "Step 8: SSH login for $AI_USER"
-  if [ "$COPY_KEYS" = 1 ]; then copy_authorized_keys; else info "Skipping key copy (--no-copy-keys)"; fi
+  if [ -s "$AI_HOME/.ssh/authorized_keys" ]; then
+    SSH_KEYS=ok
+    ok "$AI_HOME/.ssh/authorized_keys has keys"
+  else
+    info "No SSH public key for $AI_USER yet (the summary prints the admin commands)"
+  fi
   check_sshd_allow
 }
 
@@ -743,39 +760,76 @@ step_access() {
   log "Step 9: access"
   if [ "$LAN" = 1 ]; then
     warn "--lan: anyone on the LAN/tailnet can reach the port; the pairing code is the only lock. Use it only on a private network that holds just your own devices (WireGuard, Tailscale)"
-    as_user 't3 up --lan'
+    run_sh 't3 up --lan'
     SUMMARY_ACCESS="LAN/tailnet (pairing code required)"
   fi
   if [ "$CONNECT" = 1 ]; then
     if [ "$DRY_RUN" = 1 ]; then
-      as_user 't3 up --connect   # interactive, needs a tty'
+      run_sh 't3 up --connect   # interactive, needs a tty'
     elif [ -t 0 ] && [ -t 1 ]; then
       info "Starting T3 Connect sign-in; follow the link T3 prints in your browser"
-      as_user 't3 up --connect'
+      run_sh 't3 up --connect'
       SUMMARY_ACCESS="$SUMMARY_ACCESS + T3 Connect"
     else
-      warn "No tty: skipping --connect. Run later: sudo -iu $AI_USER t3 up --connect"
+      warn "No tty: skipping --connect. Run later as $AI_USER: t3 up --connect"
     fi
   fi
   [ "$LAN" = 1 ] || [ "$CONNECT" = 1 ] || info "Default: local only. Connect over SSH (see summary)"
 }
 
 # ---------------------------------------------------------------- step 10
+admin_ssh_block() {
+  cat <<EOT
+home=\$(getent passwd $AI_USER | cut -d: -f6)
+sudo -H -u $AI_USER sh -c 'umask 077; mkdir -p ~/.ssh; cat >> ~/.ssh/authorized_keys' < ~/.ssh/authorized_keys   # run once; running again appends duplicates
+command -v restorecon >/dev/null && sudo restorecon -R "\$home/.ssh"   # SELinux (RHEL/Rocky)
+EOT
+}
+
+print_admin_todo() {
+  local any=0
+  [ "$LINGER_OK" = 1 ] || any=1
+  [ "$SYSTEM_PROTECT" != pending ] || any=1
+  [ "$SSH_KEYS" = ok ] || any=1
+  if [ "$any" = 0 ]; then
+    printf '\nNothing is left for an administrator.\n'
+    return 0
+  fi
+  printf '\n%s\n' "$(paint "$O_YELLOW" "Still needs an administrator (run these in an account with sudo, not as $AI_USER):")"
+  if [ "$LINGER_OK" != 1 ]; then
+    printf '\n[linger] services stop when the last login ends without this:\n  sudo loginctl enable-linger %s\n' "$AI_USER"
+  fi
+  if [ "$SYSTEM_PROTECT" = pending ]; then
+    printf '\n[memory protection, system part]:\n'
+    admin_protect_block
+    printf 'Then, as %s: restart T3 so the running process gets its OOM score, and check it:\n' "$AI_USER"
+    printf '  t3 service restart && t3 service status   # or run this script again; expect "Memory protection: on"\n'
+  fi
+  if [ "$SSH_KEYS" != ok ]; then
+    printf '\n[SSH public key for %s] (copies the admin account'"'"'s keys; skip if you log in another way):\n' "$AI_USER"
+    admin_ssh_block
+  fi
+}
+
 step_summary() {
   log "Step 10: summary"
   local ver="(unknown)" status="(unknown)"
   if [ "$DRY_RUN" != 1 ]; then
-    ver=$(as_user 't3 --version' 2>/dev/null | tail -n1 || true)
-    status=$(as_user 't3 service status' 2>&1 | head -n1 || true)
+    ver=$(run_sh 't3 --version' 2>/dev/null | tail -n1 || true)
+    status=$(run_sh 't3 service status' 2>&1 | head -n1 || true)
   fi
-  local mem_color="" sudo_color=""
-  case "$SUMMARY_MEMORY" in on) mem_color=$O_GREEN ;; "NOT confirmed") mem_color=$O_YELLOW ;; esac
-  case "$SUMMARY_SUDO" in none) sudo_color=$O_GREEN ;; "NOT confirmed") sudo_color=$O_YELLOW ;; esac
+  local mem_color="" sudo_color="" ling="no"
+  case "$SUMMARY_MEMORY" in on) mem_color=$O_GREEN ;; "NOT confirmed"|*waits*) mem_color=$O_YELLOW ;; esac
+  case "$SUMMARY_SUDO" in "none found") sudo_color=$O_GREEN ;; YES*) sudo_color=$O_YELLOW ;; esac
+  [ "$LINGER_OK" = 0 ] || ling=yes
   printf '    User:              %s (uid %s, sudo: %s)\n' "$AI_USER" "$AI_UID" "$(paint "$sudo_color" "$SUMMARY_SUDO")"
   printf '    T3 version:        %s\n' "$ver"
   printf '    Service:           %s\n' "$status"
-  printf '    Memory protection: %s\n' "$(paint "$mem_color" "$SUMMARY_MEMORY")"
+  printf '    Linger:            %s\n' "$ling"
+  if [ "$PROTECT" = 1 ]; then printf '    Memory protection: %s\n' "$(paint "$mem_color" "$SUMMARY_MEMORY")"; fi
+  printf '    SSH public key:    %s\n' "$SSH_KEYS"
   printf '    Access:            %s\n' "$SUMMARY_ACCESS"
+  print_admin_todo
   cat <<EOF
 
 Next steps on your Mac:
@@ -792,8 +846,11 @@ EOF
     [ ${#AGENTS_FAILED[@]} -eq 0 ] || printf '    %s\n' "$(paint "$O_YELLOW" "FAILED:    ${AGENTS_FAILED[*]} (install by hand, see https://github.com/aoe-lab/t3-cloud-setup#readme)")"
   fi
   if [ ${#AGENTS_OK[@]} -gt 0 ]; then
-    printf '\nInstalled agents are not logged in. Log in once per agent:\n  sudo -iu %s\n' "$AI_USER"
+    printf '\nInstalled agents are not logged in. Log in once per agent (in this session, or after ssh as %s):\n' "$AI_USER"
     local a
+    # The shell that started this script may predate the PATH line added in step 4.
+    # shellcheck disable=SC2016  # printed for the user to run
+    printf '  export PATH="$HOME/.local/bin:$PATH"   # only needed in this session; new logins have it\n'
     for a in "${AGENTS_OK[@]}"; do printf '  %s\n' "$(agent_login_hint "$a")"; done
     printf 'Logging in on a server prints a link: open it in the browser on your own computer to finish.\n'
   fi
@@ -823,9 +880,6 @@ t3_port() {
 uninstall_main() {
   local me uid t3bin port=""
   me=$(id -un); uid=$(id -u)
-  if [ "$uid" -eq 0 ]; then
-    die "Do not run --uninstall as root. Switch to the AI user first, e.g.: sudo -iu NAME bash -s -- --uninstall < t3-cloud-setup.sh"
-  fi
   export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$uid}"
   if [ "$DRY_RUN" != 1 ]; then
     if [ "$(uname -s)" != Linux ] || ! command -v systemctl >/dev/null 2>&1; then
@@ -852,11 +906,15 @@ uninstall_main() {
   else
     local state
     state=$(systemctl --user is-active t3code 2>&1 || true)
-    if [ "$state" = active ]; then
-      warn "Service t3code is still active. Check: systemctl --user status t3code"
-      return 1
-    fi
-    ok "Service t3code: ${state:-not found}"
+    case "$state" in
+      inactive|failed|unknown) ok "Service t3code: $state" ;;
+      active)
+        warn "Service t3code is still active. Check: systemctl --user status t3code"
+        return 1 ;;
+      *)
+        warn "Cannot tell whether service t3code is stopped (systemctl --user said: $state). Check: systemctl --user status t3code"
+        return 1 ;;
+    esac
     if command -v ss >/dev/null 2>&1; then
       if ss -ltn 2>/dev/null | grep -qE ":${port}[[:space:]]"; then
         warn "Port $port is still listening (another process?). Check: ss -ltnp | grep :$port"
@@ -884,9 +942,16 @@ uninstall_main() {
 # ---------------------------------------------------------------- main
 main() {
   parse_args "$@"
+  if [ "$AI_UID" -eq 0 ]; then
+    if [ "$UNINSTALL" = 1 ]; then
+      die "Do not run --uninstall as root. Switch to the AI user first, e.g.: sudo -iu NAME bash -s -- --uninstall < t3-cloud-setup.sh"
+    fi
+    die "Do not run this script as root or with sudo. Ask an administrator to create the AI user first (README Quick start), then run it as that user: sudo -iu NAME"
+  fi
   if [ "$UNINSTALL" = 1 ]; then uninstall_main; return 0; fi
+  export PATH="$AI_HOME/.local/bin:$PATH"
   step_preflight
-  step_user
+  step_account
   step_session
   step_path
   step_t3

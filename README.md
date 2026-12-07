@@ -1,256 +1,338 @@
-# t3-cloud-setup
+<h1 align="center">t3-cloud-setup</h1>
+<p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a></p>
+<p align="center">Turn a fresh Linux server into a private cloud dev environment for T3 Code, with a dedicated AI user that has no sudo.</p>
 
-One command turns a fresh Linux server into a private cloud dev environment for [T3 Code](https://t3.codes): a dedicated AI user with **no sudo**, T3 running as a persistent systemd user service, memory protection so a runaway agent cannot take down SSH, optional AI coding agents (any T3 Code provider: Claude Code, Codex, pi, Antigravity, Grok Build, OpenCode, Kiro, Muse Code, fx), and SSH login from your Mac. Run it with `--dry-run` first to see the plan.
+**Let an AI agent install it.** Log in to the server with your administrator account and start a coding agent there (Claude Code, Codex, ...), or use an agent that already reaches the server through your own key-based SSH setup. Then paste this prompt. It contains no server address or account: keep those out of prompts.
+
+```text
+Set up this server as a T3 Code cloud dev box with https://github.com/aoe-lab/t3-cloud-setup.
+AI user name: aidev.
+1. Read README.md and t3-cloud-setup.sh in that repo first.
+2. Show me the administrator commands from the Quick start (create the user,
+   enable linger, memory protection, optionally the SSH key) and let me run
+   them myself in a terminal. Do not run them yourself.
+3. Switch to the AI user with "sudo -iu aidev". This is the only sudo command
+   you may run; if it asks for a password, stop and ask me to do it. As that
+   user, download the script as in Quick start step 4, run it with --dry-run,
+   show me the plan, then run it for real.
+4. Report the summary and anything still left for an administrator.
+Never give the AI user sudo, and never run the script as root.
+```
+
+A script that turns a fresh Linux server into a private cloud dev environment for [T3 Code](https://t3.codes): a dedicated AI user with **no sudo**, T3 running as a persistent systemd user service, memory protection so a runaway agent cannot take down SSH, optional AI coding agents (any T3 Code provider: Claude Code, Codex, pi, Antigravity, Grok Build, OpenCode, Kiro, Muse Code, fx), and SSH login from your Mac. The administrator creates the AI user first; the script then runs **as that user, with no sudo and never as root**. Run it with `--dry-run` first to see the plan.
+
+<p align="center"><img src="docs/images/install-run.jpg" alt="A real run on Rocky Linux 10.2: T3 Code installed, memory protection on, nothing left for an administrator" width="760"></p>
 
 Repo: <https://github.com/aoe-lab/t3-cloud-setup> · Issues: <https://github.com/aoe-lab/t3-cloud-setup/issues> · License: MIT (see [LICENSE](LICENSE))
 
-## 做了什么，为什么
+## What it does, and why
 
-管理员在服务器上用 `sudo` 跑一次脚本。脚本建一个专门给 AI 用的普通用户（默认 `aidev`），以这个用户装好 T3 Code 并让它一直在后台运行，你在自己电脑上的 T3 Code 通过 SSH 连上来用。
+An administrator first uses `sudo` to create an ordinary user just for the AI (the examples use `aidev`). Then you switch to that user and run the script once. The script never uses sudo and never runs as root. As that user it installs T3 Code and keeps it running in the background. The T3 Code app on your own computer connects over SSH.
 
-**关键防护：AI 用户没有 sudo。** AI 在服务器上跑命令、改文件，只能动这个用户自己的目录，动不了系统，也碰不到你的管理员账号。脚本不会把它加进 sudo / wheel / admin 组；用户已经在这些组里，脚本报错停下，不替你移除。
+The steps that need root (create the user, enable linger, system-level memory protection, copy the public key) are written as commands in the Quick start. The administrator runs them.
 
-脚本按顺序做这些事（每步打印进度，重复跑不会出错）：
+**The key safeguard: the AI user has no sudo.** When the AI runs commands or edits files on the server, it can only touch that user's own directories. It cannot change the system or reach your administrator account. The script runs as that user. It stops with an error if the current user is in the sudo / wheel / admin group, or if `sudo -n true` or `sudo -n -l` succeeds. There is no switch to skip this check.
 
-1. 检查：Linux、systemd、以 root 身份运行、有 curl / tar / sha256sum（或 shasum）。
-2. 建 AI 用户（已存在就复用），并用 `sudo -l -U` 把“不能用 sudo”的检查结果打印出来。
-3. 对该用户开 `loginctl enable-linger`，启动它的 systemd 用户服务。
-4. 把 `~/.local/bin` 写进该用户的 `~/.profile` 和 `~/.bashrc`，非交互登录 shell 也能找到 `t3`、`claude` 等命令。
-5. 以该用户安装 T3 命令行，运行 `t3 service install` 装成常驻服务。
-6. （可选 `--agents`）安装 AI 编程 agent。只装不登录。
-7. 内存保护（默认开）。
-8. 把管理员的 `~/.ssh/authorized_keys` 复制给 AI 用户，检查 sshd 的 `AllowUsers` / `AllowGroups`。
-9. 访问方式：默认只听本机，用 SSH 连；可选 `--lan`、`--connect`。
-10. 打印摘要和下一步。
+The script does these steps in order (each prints progress, and running it again is safe):
 
-永远不用 root 跑 T3。脚本不打印令牌、配对码、私钥。
+1. Check: Linux, systemd, not root, `curl` / `tar` / `sha256sum` (or `shasum`) present.
+2. Check that the current user has no sudo (not in a sudo / wheel / admin group, and both `sudo -n true` and `sudo -n -l` fail).
+3. Check that the administrator enabled `loginctl enable-linger`. Set `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` itself. Check that `systemctl --user` works.
+4. Add `~/.local/bin` to the user's `~/.profile` and `~/.bashrc`, so non-interactive login shells find `t3`, `claude` and the like.
+5. Install the T3 command line as this user and run `t3 service install` to make it a persistent service.
+6. (Optional `--agents`) Install AI coding agents. Install only, no login.
+7. Memory protection (on by default): write the user-level part. The system-level part needs root, so the script only prints the commands for the administrator in the summary.
+8. Check whether the AI user has an SSH public key, and check sshd `AllowUsers` / `AllowGroups`. If there is no key, print the administrator commands in the summary.
+9. Access: by default T3 listens on this machine only and you connect over SSH. Optional `--lan` and `--connect`.
+10. Print a summary: what was installed, and what an administrator still has to do.
 
-## 前置条件
+T3 never runs as root, and neither does this script (running it as root is an error). The script does not print tokens, pairing codes or private keys.
 
-- Linux + systemd。Rocky / RHEL 系和 Ubuntu / Debian 系都可以。（Debian / Ubuntu 最小安装可能缺 `dbus-user-session`，脚本等不到用户总线时会提示。）
-- 一个有 sudo 的管理员账号，且已经能用 SSH 公钥登录。
-- 服务器能访问 `t3.codes`；装 agent 时还要能访问对应的下载地址（见下表）。
-- 服务器上有 `curl`、`tar`；选了 `pi`、`grok`、`opencode` 且服务器没有可用的 Node.js 时，还需要 `xz`。
+## Requirements
 
-## 用法
+- Linux with systemd. Rocky / RHEL and Ubuntu / Debian families both work. (A minimal Debian / Ubuntu install may lack `dbus-user-session`. The script says so when the user bus does not appear.)
+- An administrator account with sudo (used to create the user) that can already log in with an SSH public key.
+- The server can reach `t3.codes`. When you install agents, it also needs their download addresses (see the table below).
+- `curl` and `tar` on the server. If you pick `pi`, `grok` or `opencode` and the server has no usable Node.js, `xz` is needed too.
 
-在服务器上，用有 sudo 的管理员账号：
+## Quick start
+
+Three administrator steps, then the AI user runs the script. The examples use the user name `aidev`. Change it to yours.
+
+**1. Administrator: create the user and enable linger** (run in an account with sudo)
 
 ```bash
+sudo useradd -m -s /bin/bash aidev     # no wheel / sudo group, no password
+sudo loginctl enable-linger aidev      # without it, services stop when the last login ends
+```
+
+These two commands are the same on Rocky / RHEL and on Debian / Ubuntu (on both, `useradd` creates a group with the same name by default). A minimal Debian / Ubuntu install needs `sudo apt install dbus-user-session`. Without it the user bus does not start and the script stops with an error.
+
+**2. Administrator (optional): give the AI user an SSH public key** (copies the keys from your own account)
+
+```bash
+home=$(getent passwd aidev | cut -d: -f6)
+sudo -H -u aidev sh -c 'umask 077; mkdir -p ~/.ssh; cat >> ~/.ssh/authorized_keys' < ~/.ssh/authorized_keys   # run once; running again appends duplicate lines
+command -v restorecon >/dev/null && sudo restorecon -R "$home/.ssh"                                          # needed with SELinux (RHEL / Rocky)
+```
+
+The file is written by `aidev` itself, not by root, so a symbolic link in `aidev`'s home cannot make root write somewhere else. `restorecon` runs as root; it does not follow links.
+
+You can skip the key and log in to this user another way. The script only warns about sshd `AllowUsers` / `AllowGroups`, and it cannot read them when `/etc/ssh/sshd_config` or a file under `/etc/ssh/sshd_config.d/` is not readable (mode 600 on RHEL family). In that case it names the files it could not read, warns, and you can check with `sudo sshd -T | grep -i '^allow'`. It does not change the sshd configuration.
+
+**3. Administrator: the system part of memory protection** (the drop-ins that need root. If you do not want memory protection, skip this step and add `--no-protect` to the script)
+
+```bash
+uid=$(id -u aidev)
+sudo env uid="$uid" bash -s <<'EOF'
+set -e
+case "$uid" in ''|*[!0-9]*) echo "bad uid: '$uid'" >&2; exit 1 ;; esac
+w() { mkdir -p "/etc/systemd/system/$1.d"; printf '%s\n' "${@:2}" >"/etc/systemd/system/$1.d/90-t3code-protect.conf"; }
+w user.slice '[Slice]' MemoryLow=2G
+w "user-$uid.slice" '[Slice]' MemoryLow=2G
+w "user@$uid.service" '[Service]' MemoryLow=2G OOMScoreAdjust=-900
+w system.slice '[Slice]' MemoryLow=512M
+units=()
+for u in tailscaled.service ssh.service sshd.service; do   # only those that exist; if sshd is an alias, write it once
+  [ "$(systemctl show --property=LoadState --value "$u")" = loaded ] || continue
+  id=$(systemctl show --property=Id --value "$u")
+  case " ${units[*]:-} " in *" $id "*) ;; *) units+=("$id"); w "$id" '[Service]' MemoryLow=256M OOMScoreAdjust=-900 ;; esac
+done
+systemctl daemon-reload
+# OOMScoreAdjust only applies when a process starts; set it now on the running main processes
+for u in "user@$uid.service" ${units[@]+"${units[@]}"}; do
+  pid=$(systemctl show --property=MainPID --value "$u")
+  if [ "${pid:-0}" -gt 0 ]; then systemctl show --property=OOMScoreAdjust --value "$u" >"/proc/$pid/oom_score_adj" || true; fi
+done
+EOF
+```
+
+Do this step before step 4, so T3 starts with its OOM score already allowed. You can also do step 4 first: the script's summary prints this same block, with your uid filled in and only the sshd / tailscaled units that exist on this machine. In that order T3 is already running with the old score, so afterwards restart it as the AI user (`t3 service restart`, or run the script again) and check that `t3 service status` shows `Memory protection: on`. When the system part is in place, the script also reads the T3 process's `/proc/<pid>/oom_score_adj` and warns if it is not -900.
+
+**4. AI user: download the script, dry-run first, then run it**
+
+```bash
+sudo -iu aidev                                       # switch to the AI user (it has no sudo)
 curl -fsSLO https://raw.githubusercontent.com/aoe-lab/t3-cloud-setup/main/t3-cloud-setup.sh
-less t3-cloud-setup.sh                              # 先看一遍脚本内容，它会以 root 运行
-sudo bash t3-cloud-setup.sh --dry-run               # 再看计划，不改系统
-sudo bash t3-cloud-setup.sh                         # 确认没问题再真跑
+less t3-cloud-setup.sh                               # read the script first
+bash t3-cloud-setup.sh --dry-run                     # then look at the plan; changes nothing
+bash t3-cloud-setup.sh                               # run it for real once it looks right
 ```
 
-也可以克隆整个仓库（方便切到某个版本、看提交记录）：
+The script never uses sudo. It exits with an error if it runs as root or if the current user has sudo. It also errors if linger is not enabled, and prints the one command the administrator must run (in `--dry-run` it only warns). When it finishes, read the "Still needs an administrator" part of the summary. Any administrator step not done yet (system-level memory protection, SSH public key) is printed there together with its commands.
 
-```bash
-git clone https://github.com/aoe-lab/t3-cloud-setup.git
-cd t3-cloud-setup
-sudo bash t3-cloud-setup.sh --dry-run
-```
+You can also clone the whole repo (handy for checking out a version or reading the history). Then put the script somewhere the AI user can read, for example `/tmp`. Do not use `curl ... | bash`, which runs a script you have not read.
 
-不建议 `curl ... | sudo bash` 这种不看内容就以 root 运行的写法。
+Output is graded: step titles (bold blue), `OK` (green), `WARN` (yellow), `ERROR` (red), and commands about to run (cyan, starting with `+`). Colors only show in a terminal. When piped or redirected the output is plain text, so you can `grep` it.
 
-输出分级：步骤标题（蓝色粗体）、`OK`（绿）、`WARN`（黄）、`ERROR`（红）、将执行的命令（青色，`+` 开头）。只有在终端里才上色；被管道或重定向时是纯文本，可以放心 `grep`。
+**Run `--dry-run` first.** It only prints the commands that would run and the contents of the files it would write. Nothing changes. `--dry-run` and `--help` also work on macOS (checks that need loginctl / systemctl are skipped and only the plan is printed). A real run supports Linux only.
 
-**推荐先跑 `--dry-run`。** 它只打印将执行的命令和要写的文件内容，什么都不改。`--dry-run` 和 `--help` 在 macOS 上也能跑；真正执行只支持 Linux。
+## Options
 
-## 选项
-
-| 选项 | 作用 |
+| Option | What it does |
 |---|---|
-| `--user NAME` | AI 用户名，默认 `aidev` |
-| `--agents LIST` | 给 AI 用户安装 AI 编程 agent，逗号分隔：`claude`、`codex`、`pi`、`antigravity`、`grok`、`opencode`、`kiro`、`muse`、`fx`，或 `none`（各家详情见下表）。默认 `none`（一个都不装）。可以多选，例如 `--agents claude,codex`。只装不登录 |
-| `--claude` | 等同于 `--agents claude`（旧写法，保留兼容） |
-| `--lan` | 运行 `t3 up --lan`，允许内网和 tailnet 连接 |
-| `--connect` | 最后一步交互运行 `t3 up --connect`（T3 Connect，要在浏览器里登录）。没有 tty 就跳过并打印命令 |
-| `--no-protect` | 不做内存保护 |
-| `--no-protect-sshd` | 只保护 AI 用户的服务，不保护 sshd / tailscaled |
-| `--authorized-keys-from USER` | 把 USER 的 `~/.ssh/authorized_keys` 复制给 AI 用户，默认是 `$SUDO_USER` |
-| `--no-copy-keys` | 不复制 SSH 公钥 |
-| `--port N` | 这个 T3 服务用的端口，默认是 T3 自己的 3773。**同一台机器上要给第二个人（第二个 T3 用户）再跑一遍时，必须换一个端口**（例如 `--port 3774`），否则两个服务抢同一个端口。写在该用户的 `~/.t3/service.env` 里 |
-| `--uninstall`, `--undo` | 由 AI 用户自己跑（不要 sudo，不带 `--user`）：停掉并删掉 T3 用户级服务，其余都留着。见“卸载 / 还原”。不能和安装类选项同用 |
-| `--dry-run` | 只打印将执行的命令和要写的文件内容 |
-| `--quiet` | 只打印步骤标题、警告、错误和最后的摘要（`--dry-run` 下仍会打印将执行的命令） |
-| `--verbose` | 额外打印每条真正执行的命令（带 `+` 前缀，写到 stderr）。不能和 `--quiet` 同用 |
-| `--no-color` | 不上色。设了环境变量 `NO_COLOR`（[no-color.org](https://no-color.org)）或 `TERM=dumb` 也不上色 |
-| `--color=always` | 输出不是终端时也上色，方便在 CI 日志里看 |
-| `--help`, `-h` | 列出所有选项 |
+| `--agents LIST` | Install AI coding agents for the AI user, comma separated: `claude`, `codex`, `pi`, `antigravity`, `grok`, `opencode`, `kiro`, `muse`, `fx`, or `none` (details in the table below). Default `none` (install none). You can pick several, for example `--agents claude,codex`. Install only, no login |
+| `--claude` | Same as `--agents claude` (old spelling, kept for compatibility) |
+| `--lan` | Run `t3 up --lan`, which allows LAN and tailnet connections |
+| `--connect` | As the last step, run `t3 up --connect` interactively (T3 Connect; you sign in in a browser). Without a tty it is skipped and the command is printed |
+| `--no-protect` | No memory protection: the user-level part is not written, and the administrator commands for the system part are not printed |
+| `--no-protect-sshd` | Protect only the AI user's services, not sshd / tailscaled (the administrator commands in the summary leave them out) |
+| `--port N` | Port for this T3 service. Default is T3's own 3773. **When a second person (a second T3 user) runs the script on the same machine, you must pick another port** (for example `--port 3774`), or the two services fight over one port. It is written to the user's `~/.t3/service.env` |
+| `--uninstall`, `--undo` | Run by the AI user itself (no sudo): stop and remove the T3 user service and keep everything else. See "Uninstall / undo". Cannot be combined with install options |
+| `--dry-run` | Only print the commands that would run and the contents of the files it would write |
+| `--quiet` | Print only step titles, warnings, errors and the final summary (`--dry-run` still prints the commands) |
+| `--verbose` | Also print every command that really runs (with a `+` prefix, to stderr). Cannot be combined with `--quiet` |
+| `--no-color` | No colors. Setting the `NO_COLOR` environment variable ([no-color.org](https://no-color.org)) or `TERM=dumb` also turns them off |
+| `--color=always` | Colors even when the output is not a terminal, handy in CI logs |
+| `--help`, `-h` | List all options |
 
-### 可选的 AI 编程 agent
+### Optional AI coding agents
 
-`--agents` 的名字就是 T3 Code 的 provider（见 [T3 文档](https://t3.codes/docs/install)）。九家都能自动安装，都装进 AI 用户自己的目录（`~/.local/bin` 等），不需要 root。只装不登录。
+The names for `--agents` are the T3 Code providers (see the [T3 docs](https://t3.codes/docs/install)). All nine can be installed automatically. Each goes into the AI user's own directories (`~/.local/bin` and so on), so no root is needed. Install only, no login.
 
-| 选项名 | 命令 | 脚本自动装 | 要 Node.js | 登录命令 | 出处 |
+| Option name | Command | Auto-install by the script | Needs Node.js | Login command | Source |
 |---|---|---|---|---|---|
-| `claude` | `claude` | 是：`curl -fsSL https://claude.ai/install.sh \| bash` | 否 | `claude auth login` | [官方文档](https://code.claude.com/docs/en/setup) |
-| `codex` | `codex` | 是：`curl -fsSL https://chatgpt.com/codex/install.sh \| sh` | 否 | `codex login` | [openai/codex](https://github.com/openai/codex)、[T3 Codex 页](https://t3.codes/docs/providers-codex) |
-| `pi` | `pi` | 是：`npm install -g --ignore-scripts @earendil-works/pi-coding-agent` | 是，22.19+ | 运行 `pi`，再输入 `/login` | [earendil-works/pi](https://github.com/earendil-works/pi/tree/main/packages/coding-agent)、[T3 Pi 页](https://t3.codes/docs/providers-pi) |
-| `antigravity` | `agy` | 是：`curl -fsSL https://antigravity.google/cli/install.sh \| bash` | 否 | 运行 `agy`，它打印一个链接，在你电脑的浏览器里登录，再把页面给的授权码粘贴回终端 | [Antigravity 文档](https://antigravity.google/docs/getting-started)、[登录说明](https://antigravity.google/docs/install)、[T3 Antigravity 页](https://t3.codes/docs/providers-antigravity) |
-| `grok`（Grok Build） | `grok` | 是：`curl -fsSL https://x.ai/cli/install.sh \| bash` | 是，22.13+（T3 的 Grok Build 页要求） | `grok login --device-auth`（无浏览器的服务器用） | [xai-org/grok-build](https://github.com/xai-org/grok-build)、[T3 Grok 页](https://t3.codes/docs/providers-grok) |
-| `opencode` | `opencode` | 是：`npm install -g @opencode/cli` | 是（走 npm）。官方没写版本，脚本用同一套 22.19+ | 运行 `opencode`，再输入 `/connect` | [OpenCode 文档](https://opencode.ai/docs/)、[T3 OpenCode 页](https://t3.codes/docs/providers-opencode) |
-| `kiro` | `kiro-cli` | 是：`curl -fsSL https://cli.kiro.dev/install \| bash` | 否 | `kiro-cli login`（服务器上走设备码，在任意浏览器输入码） | [Kiro 文档](https://kiro.dev/docs/cli/installation/)、[登录说明](https://kiro.dev/docs/getting-started/authentication/)、[T3 Kiro 页](https://t3.codes/docs/providers-kiro) |
-| `muse`（Muse Code） | `muse` | 是：`curl -fsSL https://dev.meta.ai/install.sh \| bash` | 否 | 运行 `muse`，首次启动按提示登录（T3 文档写的是 `muse login`） | [Muse Code 文档](https://dev.meta.ai/docs/muse-code)、[T3 Muse 页](https://t3.codes/docs/providers-muse) |
-| `fx` | `fx` | 是：`curl -fsSL https://fx.sh/setup.sh \| bash` | 否 | `fx login` | [fx 文档](https://fx.sh/docs/getting-started/installation)、[登录](https://fx.sh/docs/getting-started/authentication)、[T3 fx 页](https://t3.codes/docs/providers-fx) |
+| `claude` | `claude` | Yes: `curl -fsSL https://claude.ai/install.sh \| bash` | No | `claude auth login` | [Official docs](https://code.claude.com/docs/en/setup) |
+| `codex` | `codex` | Yes: `curl -fsSL https://chatgpt.com/codex/install.sh \| sh` | No | `codex login` | [openai/codex](https://github.com/openai/codex), [T3 Codex page](https://t3.codes/docs/providers-codex) |
+| `pi` | `pi` | Yes: `npm install -g --ignore-scripts @earendil-works/pi-coding-agent` | Yes, 22.19+ | Run `pi`, then type `/login` | [earendil-works/pi](https://github.com/earendil-works/pi/tree/main/packages/coding-agent), [T3 Pi page](https://t3.codes/docs/providers-pi) |
+| `antigravity` | `agy` | Yes: `curl -fsSL https://antigravity.google/cli/install.sh \| bash` | No | Run `agy`. It prints a link. Sign in in your computer's browser, then paste the code the page gives back into the terminal | [Antigravity docs](https://antigravity.google/docs/getting-started), [login notes](https://antigravity.google/docs/install), [T3 Antigravity page](https://t3.codes/docs/providers-antigravity) |
+| `grok` (Grok Build) | `grok` | Yes: `curl -fsSL https://x.ai/cli/install.sh \| bash` | Yes, 22.13+ (T3's Grok Build page requires it) | `grok login --device-auth` (for servers without a browser) | [xai-org/grok-build](https://github.com/xai-org/grok-build), [T3 Grok page](https://t3.codes/docs/providers-grok) |
+| `opencode` | `opencode` | Yes: `npm install -g @opencode/cli` | Yes (via npm). The official docs give no version, so the script uses the same 22.19+ | Run `opencode`, then type `/connect` | [OpenCode docs](https://opencode.ai/docs/), [T3 OpenCode page](https://t3.codes/docs/providers-opencode) |
+| `kiro` | `kiro-cli` | Yes: `curl -fsSL https://cli.kiro.dev/install \| bash` | No | `kiro-cli login` (on a server it uses a device code you enter in any browser) | [Kiro docs](https://kiro.dev/docs/cli/installation/), [login notes](https://kiro.dev/docs/getting-started/authentication/), [T3 Kiro page](https://t3.codes/docs/providers-kiro) |
+| `muse` (Muse Code) | `muse` | Yes: `curl -fsSL https://dev.meta.ai/install.sh \| bash` | No | Run `muse` and sign in when prompted (the T3 docs say `muse login`) | [Muse Code docs](https://dev.meta.ai/docs/muse-code), [T3 Muse page](https://t3.codes/docs/providers-muse) |
+| `fx` | `fx` | Yes: `curl -fsSL https://fx.sh/setup.sh \| bash` | No | `fx login` | [fx docs](https://fx.sh/docs/getting-started/installation), [login](https://fx.sh/docs/getting-started/authentication), [T3 fx page](https://t3.codes/docs/providers-fx) |
 
-说明：
+Notes:
 
-- **Node.js 只在选了 `pi`、`grok`、`opencode` 时才装。** AI 用户没有 sudo，不能用系统包管理器，所以脚本会：服务器上已有 22.19 以上的 Node.js 和 npm 就直接用；没有就从 nodejs.org 下载官方 LTS 二进制包，核对 `SHASUMS256.txt` 里的校验值，解压到该用户的 `~/.local`。然后执行 `npm config set prefix ~/.local`，之后 `npm i -g` 不需要 root。
-- 第三方安装脚本一律非交互运行：不给终端（`setsid`）、stdin 接 `/dev/null`，并设 `CODEX_NON_INTERACTIVE=1`、`CI=1`，所以不会再问“要不要现在启动”。`kiro` 带 `--force`（官方脚本的开关，已装过时直接替换，不再询问）。
-- 某一家装失败，只打印 WARN 并继续装下一家；摘要里分开列出“installed”和“FAILED”，只给装成功的打印登录命令。
-- 装完用 `sh -lc "command -v <命令>"` 逐个自查，找不到只打印 WARN，不退出。
-- **登录不由脚本做。** 摘要最后按你选的每一家打印登录命令。在服务器上登录会打印链接，在你电脑的浏览器里完成。
-- OpenCode 官方也有 `curl -fsSL https://opencode.ai/v2/install | bash`，但它把程序装在 `~/.opencode/bin`，不在脚本配好的 PATH 里，所以脚本用 npm 那条。
-- `fx` 官方文档写明支持 Linux；T3 的 fx 页对 macOS 版本有要求，Linux 上较新版本的表现没有核实。
-- **Gemini CLI 没有提供**：T3 的 provider 列表里没有它（Google 的 agent 在 T3 里是 `antigravity`）。
-- **ACP agent**：T3 能接任何 ACP agent（GitHub Copilot 等），在 Settings → Providers → Add provider 里加，见 [T3 的 ACP 页](https://t3.codes/docs/providers-acp)。这不是 `--agents` 的选项，脚本不装。
+- **Node.js is installed only when you pick `pi`, `grok` or `opencode`.** The AI user has no sudo and cannot use the system package manager, so the script does this. If the server already has Node.js 22.19 or newer with npm, it uses that. Otherwise it downloads the official LTS binary from nodejs.org, checks it against `SHASUMS256.txt`, and unpacks it into the user's `~/.local`. Then it runs `npm config set prefix ~/.local`, so `npm i -g` needs no root afterwards.
+- Third-party install scripts always run non-interactively: no terminal (`setsid`), stdin from `/dev/null`, and `CODEX_NON_INTERACTIVE=1`, `CI=1` set. So they never ask "start it now?". `kiro` gets `--force` (a switch of its official script: replace an existing install without asking).
+- If one agent fails to install, the script prints a WARN and goes on to the next. The summary lists "installed" and "FAILED" separately and prints login commands only for the ones that worked.
+- After installing, the script checks each agent with `sh -lc "command -v <command>"`. If it is not found, it prints a WARN and does not exit.
+- **The script does not log in.** At the end the summary prints the login command for each agent you chose. Logging in on a server prints a link. Finish it in your computer's browser.
+- OpenCode also has an official `curl -fsSL https://opencode.ai/v2/install | bash`. It puts the program in `~/.opencode/bin`, which is not on the PATH the script sets up, so the script uses the npm route.
+- The official `fx` docs say Linux is supported. T3's fx page sets requirements for macOS versions. How newer versions behave on Linux was not checked.
+- **Gemini CLI is not offered.** It is not in T3's provider list (Google's agent in T3 is `antigravity`).
+- **ACP agents**: T3 can connect to any ACP agent (GitHub Copilot and others). Add them in Settings → Providers → Add provider, see [T3's ACP page](https://t3.codes/docs/providers-acp). This is not an `--agents` option and the script does not install them.
 
-## 典型用法
+## Typical use
 
-**最小安装，不装任何 agent**（之后自己装，或只用 T3 自带的方式登录）：
+**Minimal install, no agents** (install them later yourself, or log in the way T3 provides):
 
 ```bash
-sudo bash t3-cloud-setup.sh
+bash t3-cloud-setup.sh
 ```
 
-**装 Claude 和 Codex，让两家互相审查**：
+**Install Claude and Codex so they can review each other**:
 
 ```bash
-sudo bash t3-cloud-setup.sh --agents claude,codex
-# 然后分别登录
-sudo -iu aidev
+bash t3-cloud-setup.sh --agents claude,codex
+# then log in to each (you are already aidev, no need to switch)
+export PATH="$HOME/.local/bin:$PATH"   # only in this session: it started before the script added the PATH line
 claude auth login
 codex login
 ```
 
-**第二个人用同一台机器**（换用户名和端口）：
+**A second person on the same machine** (the administrator creates another user, `aidev2`; the second user takes another port):
 
 ```bash
-sudo bash t3-cloud-setup.sh --user aidev2 --port 3774 --agents claude
+sudo -iu aidev2
+bash t3-cloud-setup.sh --port 3774 --agents claude
 ```
 
-**装好后用 SSH 连**：见下一节。
+**After installing, connect over SSH**: see the next section.
 
-**只在只有自己设备的内网里用 `--lan`**：
+**`--lan`, only on a private network that holds just your own devices**:
 
 ```bash
-sudo bash t3-cloud-setup.sh --lan
+bash t3-cloud-setup.sh --lan
 ```
 
-`--lan` 的风险：按 T3 官方说明，内网里谁都能连这个端口，只有配对码挡人。只在 WireGuard、Tailscale 这类只有你自己设备的内网里用。
+The risk of `--lan`: as T3's own docs say, anyone on the network can reach the port and only the pairing code stops them. Use it only on WireGuard, Tailscale or a similar network that holds only your own devices.
 
-## 跑完以后，Mac 端怎么连
+## After it finishes: connect from your Mac
 
 1. `brew install --cask t3-code`
-2. 在 `~/.ssh/config` 加：
+2. Add to `~/.ssh/config`:
    ```
    Host mycloud
-     HostName <服务器地址>
+     HostName <server address>
      User aidev
    ```
-3. 打开 T3 Code：Settings → Environments → Add environment → SSH，填 `mycloud`。
+3. Open T3 Code: Settings → Environments → Add environment → SSH, and enter `mycloud`.
 
-用了 `--agents`，先登录一次：`ssh mycloud`，再运行对应的登录命令（见上表）。
+If you used `--agents`, log in once first: `ssh mycloud`, then run the login command for each agent (see the table above).
 
-## 在 Rocky Linux 10.2 上的实测
+## Test results on Rocky Linux 10.2
 
-下面这些在一台 Rocky Linux 10.2 上真跑过（`--port 3774 --agents claude,codex,antigravity,pi`，再用 `--uninstall` 卸载），全部成功：
+The current flow (the administrator creates the user, then the AI user runs the script after `sudo -iu`, with no sudo) was run for real on one Rocky Linux 10.2 machine, with `--port 3774 --agents claude,codex,antigravity,pi`. It worked:
 
-- `sudo -l -U` 显示 AI 用户不能用 sudo。
-- `--port 3774` 生效：第二个 T3 服务只听 `127.0.0.1:3774`，和同机已有的 3773 不冲突。
-- SELinux 为 Enforcing 时，`~/.ssh/authorized_keys` 的标签是 `ssh_home_t`，公钥登录正常。
-- `sh -lc "command -v t3 claude"` 两个命令都能找到。
-- T3 0.1.14 正常；Claude Code 2.1.337、Codex CLI 0.174.0、Antigravity CLI（`agy`）、pi 四个 agent 都装上了，装的过程中没有弹出任何提问。
-- 由 AI 用户自己跑 `--uninstall`（不用 sudo）：服务删掉，3774 不再监听，同机 3773 上的另一个 T3 服务不受影响。
-- 安装过程中按 Ctrl+C 能停下来：脚本会转发中断信号，停掉正在运行的第三方安装脚本，再退出。
-- 重启服务后马上查 `t3 service status`，有时还看不到 `Memory protection: on`，过几秒才出现。脚本现在每 2 秒查一次，最多等约 20 秒，超时才警告。
+- The account checks passed.
+- Linger and `systemctl --user` worked.
+- T3 0.1.14 was installed as a service and listened on `127.0.0.1:3774`.
+- Claude Code, Codex, Antigravity (`agy`) and pi were installed.
+- Memory protection showed `on`.
+- Running the script again was safe.
+- `--dry-run` changed nothing.
 
-grok、opencode、kiro、muse、fx 的安装分支还没有在真机上跑过；这次 Node.js 是复用机器上已有的 v26。
+CI's `install` job has not passed yet, so CI does not verify a real install. CI runs lint and the dry-runs.
 
-## 内存保护写了什么
+Earlier results, from the previous flow (an administrator ran the script as root with `sudo`; the same machine, then uninstalled with `--uninstall`). These were not repeated for the current flow, except that `--uninstall` is unchanged:
 
-照抄 T3 0.1.14 的 `serviceProtection.ts`，T3 版本变了要复核。
+- `sudo -l -U` showed that the AI user cannot use sudo.
+- `--port 3774` worked: the second T3 service listened only on `127.0.0.1:3774` and did not clash with the existing 3773 on the same machine.
+- With SELinux Enforcing, `~/.ssh/authorized_keys` had the label `ssh_home_t` and public-key login worked.
+- `sh -lc "command -v t3 claude"` found both commands.
+- T3 0.1.14 worked. Claude Code 2.1.337, Codex CLI 0.174.0, Antigravity CLI (`agy`) and pi were all installed, with no prompt appearing during the installs.
+- `--uninstall` run by the AI user itself (no sudo): the service was removed, 3774 stopped listening, and the other T3 service on 3773 on the same machine was not affected.
+- Ctrl+C during the install stopped it: the script forwards the interrupt, stops the running third-party installer, then exits.
+- Right after a service restart, `t3 service status` sometimes did not show `Memory protection: on` yet, and it appeared a few seconds later. The script now checks every 2 seconds for up to about 20 seconds, and warns only on timeout.
 
-| 位置 | 文件（都叫 `90-t3code-protect.conf`） | 内容 |
-|---|---|---|
-| 用户 | `~/.config/systemd/user.conf.d/` | `DefaultOOMScoreAdjust=200`（最先写） |
-| 系统 | `/etc/systemd/system/user.slice.d/` | `MemoryLow=2G` |
-| 系统 | `user-<uid>.slice.d/` | `MemoryLow=2G` |
-| 系统 | `user@<uid>.service.d/` | `MemoryLow=2G`、`OOMScoreAdjust=-900` |
-| 系统（保护 sshd 时） | `system.slice.d/` | `MemoryLow=512M` |
-| 系统（保护 sshd 时） | `sshd.service.d/`、`ssh.service.d/`、`tailscaled.service.d/`（存在的才写） | `MemoryLow=256M`、`OOMScoreAdjust=-900` |
-| 用户 | `~/.config/systemd/user/app.slice.d/` | `MemoryLow=1536M` |
-| 用户 | `init.scope.d/` | `MemoryLow=256M` |
-| 用户 | `t3code.service.d/` | `OOMScoreAdjust=-900` |
+The install branches for grok, opencode, kiro, muse and fx have not been run on a real machine. In this run, Node.js was the v26 already on the machine.
 
-写完后 `systemctl daemon-reload`，把正在运行的相关进程的 `oom_score_adj` 改成配置值，用户侧再 reload 并 `t3 service restart`。最后检查 `t3 service status` 里有没有 `Memory protection: on`，约 20 秒内没有就打印警告（不退出）。
+## What memory protection writes
 
-**撤销**：连用户一起删用 `--uninstall`；只撤销内存保护、保留用户的做法见“卸载 / 还原”一节末尾。
+It copies T3 0.1.14's `serviceProtection.ts`. Re-check it when the T3 version changes.
 
-## 卸载 / 还原
+| Written by | Location | File (all named `90-t3code-protect.conf`) | Content |
+|---|---|---|---|
+| AI user (script) | `~/.config/systemd/user.conf.d/` | | `DefaultOOMScoreAdjust=200` (written first) |
+| Administrator | `/etc/systemd/system/user.slice.d/` | | `MemoryLow=2G` |
+| Administrator | `user-<uid>.slice.d/` | | `MemoryLow=2G` |
+| Administrator | `user@<uid>.service.d/` | | `MemoryLow=2G`, `OOMScoreAdjust=-900` |
+| Administrator (when protecting sshd) | `system.slice.d/` | | `MemoryLow=512M` |
+| Administrator (when protecting sshd) | `sshd.service.d/`, `ssh.service.d/`, `tailscaled.service.d/` (only those that exist) | | `MemoryLow=256M`, `OOMScoreAdjust=-900` |
+| AI user (script) | `~/.config/systemd/user/app.slice.d/` | | `MemoryLow=1536M` |
+| AI user (script) | `init.scope.d/` | | `MemoryLow=256M` |
+| AI user (script) | `t3code.service.d/` | | `OOMScoreAdjust=-900` |
 
-`--uninstall`（别名 `--undo`）由 **AI 用户自己**跑，**不要 sudo**，也不带 `--user`。它只停掉并删掉 T3 的用户级服务，用户本身留着：
+The script has no root, so it writes only the "AI user" files. After writing them it runs `systemctl --user daemon-reload`, restores the systemd-oomd watch settings, and runs `t3 service restart`. The administrator writes the "Administrator" files with step 3 of the Quick start. The summary prints the same commands. The script tells whether the administrator part is done by checking whether `/etc/systemd/system/.../90-t3code-protect.conf` exists. If not, the summary says "user part written; system part waits for an administrator". If it exists, the script checks `t3 service status` for `Memory protection: on`, and warns (without exiting) if it is not there within about 20 seconds. `--no-protect` skips both parts and prints no commands.
+
+**Undo**: to stop the service use `--uninstall`. To undo only memory protection and keep the user, see the end of "Uninstall / undo".
+
+## Uninstall / undo
+
+`--uninstall` (alias `--undo`) is run by **the AI user itself**, **without sudo**. It only stops and removes T3's user service. The user stays:
 
 ```bash
-# 在管理员账号的目录里（脚本文件在那儿），用标准输入把脚本交给 aidev 跑：
-sudo -iu aidev bash -s -- --uninstall --dry-run < t3-cloud-setup.sh   # 先看
+# In the administrator's directory (where the script file is), hand the script to aidev on standard input:
+sudo -iu aidev bash -s -- --uninstall --dry-run < t3-cloud-setup.sh   # look first
 sudo -iu aidev bash -s -- --uninstall < t3-cloud-setup.sh
 ```
 
-`sudo -iu` 会先切到 aidev 的家目录，aidev 读不到管理员目录里的文件，所以脚本用 `< t3-cloud-setup.sh` 从标准输入交过去；不想保存文件，也可以 `curl -fsSL https://raw.githubusercontent.com/aoe-lab/t3-cloud-setup/main/t3-cloud-setup.sh | sudo -iu aidev bash -s -- --uninstall`。已经在 aidev 账号下、脚本也在手边，直接 `bash t3-cloud-setup.sh --uninstall` 即可。
+`sudo -iu` first moves to aidev's home directory, and aidev cannot read files in the administrator's directory. That is why the script is passed on standard input with `< t3-cloud-setup.sh`. If you would rather not keep the file, you can use `curl -fsSL https://raw.githubusercontent.com/aoe-lab/t3-cloud-setup/main/t3-cloud-setup.sh | sudo -iu aidev bash -s -- --uninstall`. If you are already in the aidev account and have the script at hand, just run `bash t3-cloud-setup.sh --uninstall`.
 
-以 root 运行会报错退出，提示切到 AI 用户再跑。脚本做的事：
+Running as root is an error and tells you to switch to the AI user. What the script does:
 
-1. 找到 `t3`（PATH、`~/.local/bin`、`~/.t3/bin`），运行 `t3 service uninstall`。找不到 `t3`，或服务本来就不在，只打印提示，正常退出。
-2. 用 `systemctl --user is-active t3code` 确认服务已停，用 `ss` 确认端口不再监听，打印结果。
+1. Find `t3` (PATH, `~/.local/bin`, `~/.t3/bin`) and run `t3 service uninstall`. If `t3` is not found, or the service is already gone, it only prints a note and exits normally.
+2. Confirm with `systemctl --user is-active t3code` that the service is stopped, confirm with `ss` that the port is no longer listening, and print the results.
 
-**删了**：T3 的用户级服务。**没删**：T3 程序、各家 agent、Node.js、内存保护配置、用户本身。不能和安装类选项（`--user`、`--agents`、`--lan`、`--port` 等）一起用。
+**Removed**: T3's user service. **Kept**: the T3 program, every agent, Node.js, the memory protection files, and the user itself. It cannot be combined with install options (`--agents`, `--lan`, `--port` and so on).
 
-**要全部清掉**，让管理员执行（`aidev` 换成实际用户名）：
+**To remove everything**, ask the administrator to run this (replace `aidev` with the real user name):
 
 ```bash
 uid=$(id -u aidev)
-sudo loginctl disable-linger aidev; sudo loginctl terminate-user aidev   # 先停掉它的进程，否则 userdel 报错
-sudo userdel -r aidev        # 删除家目录里的全部文件，先确认
+sudo loginctl disable-linger aidev; sudo loginctl terminate-user aidev   # stop its processes first, or userdel fails
+sudo userdel -r aidev        # deletes everything in its home directory; check first
 sudo rm -f /etc/systemd/system/user-"$uid".slice.d/90-t3code-protect.conf \
            /etc/systemd/system/user@"$uid".service.d/90-t3code-protect.conf
 sudo systemctl daemon-reload
 ```
 
-要先在 `userdel` 之前取 uid。删 `user-<uid>.slice.d` 和 `user@<uid>.service.d` 两处，是因为以后可能有新用户拿到同一个 uid，留着会被继承。
+Get the uid before `userdel`. The `user-<uid>.slice.d` and `user@<uid>.service.d` files are removed because a new user may get the same uid later and would inherit them.
 
-整台机器共用的几份（`user.slice.d`、`system.slice.d`、`sshd.service.d`、`ssh.service.d`、`tailscaled.service.d` 下的 `90-t3code-protect.conf`）无害，也可能有别的 T3 用户在用；确认没有别人后再手动删：
+The machine-wide files (`90-t3code-protect.conf` under `user.slice.d`, `system.slice.d`, `sshd.service.d`, `ssh.service.d`, `tailscaled.service.d`) are harmless, and another T3 user may be using them. Delete them by hand only after you are sure nobody else needs them:
 
 ```bash
 sudo rm -f /etc/systemd/system/{user.slice,system.slice,sshd.service,ssh.service,tailscaled.service}.d/90-t3code-protect.conf
 sudo systemctl daemon-reload
 ```
 
-只想撤销内存保护、保留用户：删掉上面“内存保护写了什么”表里的所有 `90-t3code-protect.conf`，再 `daemon-reload`；用户侧再执行 `systemctl --user daemon-reload` 并 `t3 service restart`。有 sudo 的账号也可以直接 `sudo -iu aidev t3 service protect --undo`。
+To undo only memory protection and keep the user: delete every `90-t3code-protect.conf` listed in the table in "What memory protection writes", then run `daemon-reload`. For the user part, also run `systemctl --user daemon-reload` and `t3 service restart`.
 
-## 已知限制
+## Known limitations
 
-- 只测过一台 Rocky Linux 10.2（见上）。Ubuntu / Debian，以及 grok、opencode、kiro、muse、fx 的安装分支没有真机实测。请先用 `--dry-run` 看计划，再在可丢弃的新主机上试。
-- 内存保护照抄 T3 0.1.14；T3 升级后实现可能变化，请对照 `t3 service protect` 复核。
-- 用户的 `~/.bashrc` 在 Ubuntu 默认模板里对非交互 shell 会提前返回，所以真正起作用的是 `~/.profile`；RHEL 系的 `~/.bash_profile` 会读 `~/.bashrc`。
-- 新建的用户没有密码，靠 SSH 公钥登录。个别发行版会拒绝登录被锁定的账号（需要 `UsePAM yes`）。
-- 脚本只提示 `AllowUsers` / `AllowGroups`，不会改 sshd 配置；`Match` 块里的限制检查不到。
-- 内核没有 memory cgroup 控制器时（例如树莓派默认），只有 OOM 分数生效。
-- Node.js 二进制包只支持 x86_64 和 arm64 的 Linux（glibc）。
-- 只支持 Linux + systemd；不处理防火墙。
-- CI 里的 `install` 任务在 GitHub 的 Ubuntu 26.04 runner 上真装一遍（安装、重复安装、卸载都跑通了）。但它依赖 runner 的 systemd 用户服务和外网，runner 镜像或网络变化都可能让它失败，所以不要求它通过才能合并（见 [CONTRIBUTING.md](CONTRIBUTING.md)）。
+- The current flow was run for real only on one Rocky Linux 10.2 machine (see above). CI's `install` job has not passed yet, so CI does not verify it. Ubuntu / Debian and the install branches for grok, opencode, kiro, muse and fx have not been tested on real machines. Use `--dry-run` to see the plan first, then try it on a fresh machine you can throw away.
+- Memory protection copies T3 0.1.14. The implementation may change when T3 is upgraded. Compare with `t3 service protect`.
+- In the default Ubuntu `~/.bashrc` template, non-interactive shells return early, so the line that really works is in `~/.profile`. On RHEL-family systems `~/.bash_profile` reads `~/.bashrc`.
+- A newly created user has no password and logs in with an SSH public key. Some distributions refuse to log in a locked account (this needs `UsePAM yes`).
+- The "no sudo" check looks at the groups (sudo / wheel / admin), `sudo -n true` and `sudo -n -l`. A sudo rule that asks for a password, for a user in none of those groups, cannot be seen. Membership of the `docker`, `lxd`, `libvirt` or `disk` group is equal to root access on most systems. The script only warns about it and does not refuse.
+- The script cannot do root work for the administrator. If linger is off it stops with an error. For the system-level memory protection and the SSH public key it only prints commands. It judges whether the administrator part is done by whether `/etc/systemd/system/.../90-t3code-protect.conf` exists and whether `~/.ssh/authorized_keys` has content.
+- The script only warns about `AllowUsers` / `AllowGroups`. It does not change the sshd configuration, and it cannot see restrictions inside `Match` blocks. When `/etc/ssh/sshd_config` or a file under `/etc/ssh/sshd_config.d/` is not readable by the AI user, the check is incomplete: it names those files and prints a warning with `sudo sshd -T | grep -i '^allow'`.
+- Without the memory cgroup controller in the kernel (for example the default on a Raspberry Pi), only the OOM scores apply.
+- The Node.js binary supports only x86_64 and arm64 Linux (glibc).
+- Linux with systemd only. It does not touch the firewall.
+- CI's `install` job runs on a GitHub Ubuntu runner. It first uses sudo to create `aidev` and enable linger, then runs the real install as `aidev` (install, repeat install, uninstall). It has not passed yet. It depends on the runner's systemd user services and the internet, and a runner image or network change can make it fail, so it is not required for merging (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 
-## 维护和贡献
+## Maintenance and contributing
 
-这个仓随缘维护：
+This repo is maintained on a best-effort basis:
 
-- [Issues](https://github.com/aoe-lab/t3-cloud-setup/issues) 不保证回复。遇到问题，最好直接提 [PR](https://github.com/aoe-lab/t3-cloud-setup/pulls)。
-- 本地怎么检查、PR 要写什么、CI 各项检查的含义，见 [CONTRIBUTING.md](CONTRIBUTING.md)。`main` 受保护，改动都要走 PR。
-- 提 PR 时请写明在哪个发行版、哪个 T3 Code 版本上实测过。内存保护那一段跟着 T3 的实现走，T3 升级后最可能要改的是它。
-- 欢迎 fork 按自己的需要改。改好的地方，欢迎提 PR 交回本仓，让后来的人也能用上。
+- [Issues](https://github.com/aoe-lab/t3-cloud-setup/issues) may not get a reply. If you hit a problem, the best thing is to open a [PR](https://github.com/aoe-lab/t3-cloud-setup/pulls).
+- For how to check changes locally, what a PR must say, and what each CI check means, see [CONTRIBUTING.md](CONTRIBUTING.md). `main` is protected, so every change goes through a PR.
+- When you open a PR, say which distribution and which T3 Code version you tested on. The memory protection part follows T3's implementation, and it is the part most likely to need changes after a T3 upgrade.
+- You are welcome to fork and change it for your own needs. If you improve something, please send it back as a PR so the next person gets it too.
 
 ## License
 
-MIT. 随便用、随便改、可以商用，保留版权声明即可。
+MIT. Use it, change it, use it commercially. Keep the copyright notice.
