@@ -9,9 +9,11 @@ Set up my server as a T3 Code cloud dev box with https://github.com/aoe-lab/t3-c
 Server: ssh <admin-user>@<server>. AI user name: aidev.
 1. Read README.md and t3-cloud-setup.sh in that repo first.
 2. Show me the administrator commands from the Quick start (create the user,
-   enable linger, memory protection) and let me run them myself in a terminal.
-   Do not run anything with sudo yourself.
-3. Switch to the AI user (sudo -iu aidev), run the script with --dry-run,
+   enable linger, memory protection, optionally the SSH key) and let me run
+   them myself in a terminal. Do not run them yourself.
+3. Switch to the AI user with "sudo -iu aidev". This is the only sudo command
+   you may run; if it asks for a password, stop and ask me to do it. As that
+   user, download the script as in Quick start step 4, run it with --dry-run,
    show me the plan, then run it for real.
 4. Report the summary and anything still left for an administrator.
 Never give the AI user sudo, and never run the script as root.
@@ -76,7 +78,7 @@ command -v restorecon >/dev/null && sudo restorecon -R "$home/.ssh"             
 
 The file is written by `aidev` itself, not by root, so a symbolic link in `aidev`'s home cannot make root write somewhere else. `restorecon` runs as root; it does not follow links.
 
-You can skip the key and log in to this user another way. The script only warns about sshd `AllowUsers` / `AllowGroups`, and it cannot read them when `/etc/ssh/sshd_config` is not readable (mode 600 on RHEL family). In that case it warns and you can check with `sudo sshd -T | grep -i '^allow'`. It does not change the sshd configuration.
+You can skip the key and log in to this user another way. The script only warns about sshd `AllowUsers` / `AllowGroups`, and it cannot read them when `/etc/ssh/sshd_config` or a file under `/etc/ssh/sshd_config.d/` is not readable (mode 600 on RHEL family). In that case it names the files it could not read, warns, and you can check with `sudo sshd -T | grep -i '^allow'`. It does not change the sshd configuration.
 
 **3. Administrator: the system part of memory protection** (the drop-ins that need root. If you do not want memory protection, skip this step and add `--no-protect` to the script)
 
@@ -315,7 +317,7 @@ To undo only memory protection and keep the user: delete every `90-t3code-protec
 - A newly created user has no password and logs in with an SSH public key. Some distributions refuse to log in a locked account (this needs `UsePAM yes`).
 - The "no sudo" check looks at the groups (sudo / wheel / admin), `sudo -n true` and `sudo -n -l`. A sudo rule that asks for a password, for a user in none of those groups, cannot be seen. Membership of the `docker`, `lxd`, `libvirt` or `disk` group is equal to root access on most systems. The script only warns about it and does not refuse.
 - The script cannot do root work for the administrator. If linger is off it stops with an error. For the system-level memory protection and the SSH public key it only prints commands. It judges whether the administrator part is done by whether `/etc/systemd/system/.../90-t3code-protect.conf` exists and whether `~/.ssh/authorized_keys` has content.
-- The script only warns about `AllowUsers` / `AllowGroups`. It does not change the sshd configuration, and it cannot see restrictions inside `Match` blocks. When `/etc/ssh/sshd_config` is not readable by the AI user it cannot check at all and prints a warning with `sudo sshd -T | grep -i '^allow'`.
+- The script only warns about `AllowUsers` / `AllowGroups`. It does not change the sshd configuration, and it cannot see restrictions inside `Match` blocks. When `/etc/ssh/sshd_config` or a file under `/etc/ssh/sshd_config.d/` is not readable by the AI user, the check is incomplete: it names those files and prints a warning with `sudo sshd -T | grep -i '^allow'`.
 - Without the memory cgroup controller in the kernel (for example the default on a Raspberry Pi), only the OOM scores apply.
 - The Node.js binary supports only x86_64 and arm64 Linux (glibc).
 - Linux with systemd only. It does not touch the firewall.

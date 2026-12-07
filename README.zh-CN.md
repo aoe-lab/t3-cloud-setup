@@ -8,9 +8,11 @@
 用 https://github.com/aoe-lab/t3-cloud-setup 把我的服务器配成 T3 Code 云开发机。
 服务器：ssh <管理员账号>@<服务器地址>。AI 用户名：aidev。
 1. 先读这个仓库的 README.zh-CN.md 和 t3-cloud-setup.sh。
-2. 把“快速开始”里的管理员命令（建用户、开 linger、内存保护）列给我看，
-   由我自己在终端里执行；你不要执行任何带 sudo 的命令。
-3. 切到 AI 用户（sudo -iu aidev），先用 --dry-run 运行脚本，把计划给我看，再正式运行。
+2. 把“快速开始”里的管理员命令（建用户、开 linger、内存保护，可选的 SSH 公钥）
+   列给我看，由我自己在终端里执行；你不要自己执行这些命令。
+3. 用 "sudo -iu aidev" 切到 AI 用户。你只可以执行这一条带 sudo 的命令；
+   它要密码时停下来，让我来执行。切过去以后按“快速开始”第 4 步下载脚本，
+   先用 --dry-run 运行，把计划给我看，再正式运行。
 4. 报告摘要，以及还需要管理员做的事。
 不要给 AI 用户 sudo，也不要以 root 运行脚本。
 ```
@@ -72,7 +74,7 @@ command -v restorecon >/dev/null && sudo restorecon -R "$home/.ssh"             
 
 文件由 `aidev` 自己写，不是 root 写，所以 `aidev` 家目录里的符号链接骗不了 root 写到别处。`restorecon` 以 root 运行，它不跟随链接。
 
-不放公钥也行，你可以用别的方式登录这个用户。脚本只提示 sshd 的 `AllowUsers` / `AllowGroups`，不会改 sshd 配置；`/etc/ssh/sshd_config` 读不了时（RHEL 系权限是 600）它查不了，只打印警告，你可以自己用 `sudo sshd -T | grep -i '^allow'` 查。
+不放公钥也行，你可以用别的方式登录这个用户。脚本只提示 sshd 的 `AllowUsers` / `AllowGroups`，不会改 sshd 配置；`/etc/ssh/sshd_config` 或 `/etc/ssh/sshd_config.d/` 下的文件读不了时（RHEL 系权限是 600）它查不全，会打印警告并列出读不了的文件，你可以自己用 `sudo sshd -T | grep -i '^allow'` 查。
 
 **3. 管理员：内存保护的系统部分**（要 root 的几份 drop-in；不想要内存保护，跳过这步并给脚本加 `--no-protect`）
 
@@ -311,7 +313,7 @@ sudo systemctl daemon-reload
 - 新建的用户没有密码，靠 SSH 公钥登录。个别发行版会拒绝登录被锁定的账号（需要 `UsePAM yes`）。
 - “没有 sudo”的检查看用户组（sudo / wheel / admin）、`sudo -n true` 和 `sudo -n -l`。用户不在这些组、sudoers 里却单独给它配了需要密码的规则，脚本发现不了。`docker`、`lxd`、`libvirt`、`disk` 组在多数系统上等同于 root，脚本只警告，不拒绝。
 - 脚本不能替管理员做 root 的事：linger 没开它直接报错；系统级内存保护和 SSH 公钥只打印命令。管理员那部分是否已做，靠看 `/etc/systemd/system/.../90-t3code-protect.conf` 在不在和 `~/.ssh/authorized_keys` 是否有内容判断。
-- 脚本只提示 `AllowUsers` / `AllowGroups`，不会改 sshd 配置；`Match` 块里的限制检查不到。AI 用户读不了 `/etc/ssh/sshd_config` 时完全查不了，只打印警告和 `sudo sshd -T | grep -i '^allow'`。
+- 脚本只提示 `AllowUsers` / `AllowGroups`，不会改 sshd 配置；`Match` 块里的限制检查不到。AI 用户读不了 `/etc/ssh/sshd_config` 或 `/etc/ssh/sshd_config.d/` 下的文件时查不全：脚本列出读不了的文件，打印警告和 `sudo sshd -T | grep -i '^allow'`。
 - 内核没有 memory cgroup 控制器时（例如树莓派默认），只有 OOM 分数生效。
 - Node.js 二进制包只支持 x86_64 和 arm64 的 Linux（glibc）。
 - 只支持 Linux + systemd；不处理防火墙。

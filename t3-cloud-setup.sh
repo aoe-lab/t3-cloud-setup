@@ -709,13 +709,16 @@ step_protect() {
 # ---------------------------------------------------------------- step 8
 # Print the Allow* line to add when sshd restricts logins and excludes the AI user.
 check_sshd_allow() {
-  local cfg users groups
+  local cfg="" users groups f unreadable=""
   [ -e /etc/ssh/sshd_config ] || return 0   # no sshd installed: nothing to check
-  if [ ! -r /etc/ssh/sshd_config ]; then
-    warn "Cannot read /etc/ssh/sshd_config, so sshd AllowUsers/AllowGroups were not checked. An administrator can check with: sudo sshd -T | grep -i '^allow'"
-    return 0
+  # Read what this user can read; name every file it cannot, instead of skipping it silently.
+  for f in /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf; do
+    [ -e "$f" ] || continue
+    if [ -r "$f" ]; then cfg+=$(tr '[:upper:]' '[:lower:]' <"$f")$'\n'; else unreadable+=" $f"; fi
+  done
+  if [ -n "$unreadable" ]; then
+    warn "Cannot read$unreadable, so sshd AllowUsers/AllowGroups were not fully checked. An administrator can check with: sudo sshd -T | grep -i '^allow'"
   fi
-  cfg=$(cat /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null | tr '[:upper:]' '[:lower:]' || true)
   users=$(grep -i '^allowusers ' <<<"$cfg" | head -n1 || true)
   groups=$(grep -i '^allowgroups ' <<<"$cfg" | head -n1 || true)
   if [ -n "$users" ] && ! grep -qw -- "$AI_USER" <<<"$users"; then
